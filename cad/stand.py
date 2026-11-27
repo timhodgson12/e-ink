@@ -2,8 +2,11 @@
 
 Three supportless printed parts:
   frame      - front bezel; panel drops into a pocket from behind
-  back_plate - closes the frame; two cradles locate the PiSugar + Pi stack and the driver HAT
+  back_plate - closes the frame; two cradles locate the PiSugar + Pi stack and the driver HAT;
+               four bosses take the foot screws
   foot       - box over both bays; its underside is the desk contact. Printed rear wall down.
+               Held by four M3x40 countersunk screws driven from the rear wall, so it comes
+               off from behind with the plate and electronics left in place.
 
 Build coords: X = width, Y = depth (0 = front face, + = back), Z = up the panel.
 Run: .venv/bin/python cad/stand.py  ->  design/stl/*.stl, design/stand.step
@@ -49,14 +52,21 @@ PCB_T = 1.6
 PORT_ZONE = 25.0             # battery face -> past the Pi's USB shells; top notch spans this
 HAT_W, HAT_H, HAT_T = 65.7, 30.5, 13.0   # 65.69 measured; thickness incl. 2x20 socket est.
 CRADLE_H = 8.0
-SIDE_GAP, MID_GAP = 7.1, 4.0 # board -> foot side wall (clears the screw bosses); Pi -> HAT
+SIDE_GAP, MID_GAP = 8.6, 4.0 # board -> foot side wall (room for the M3 bosses); Pi -> HAT
 
 # Fasteners: plate hooks into the frame's top wall on two tabs and is held by two
-# M2 screws through ears into the chin; the foot takes four M2 screws through the plate.
+# M2 screws through ears into the chin (the chin is only 3.3 mm deep there: too shallow for M3).
+# Foot: four M3x40 countersunk screws from the rear wall, heads flush, down guide columns in
+# the foot into bosses on the plate, each with an M3 heat-set insert (4.0 mm hole) in its tip.
+# M3_INSERT = False gives a 2.6 mm pilot instead, for the screws to cut their own thread.
 EAR_X, EAR_W, EAR_SCREW_Z = 60.0, 10.0, 5.0
 TAB_X, TAB_W, TAB_T, TAB_L = 50.0, 12.0, 1.0, 1.1
-BOSS_ZS, BOSS_LEN = (12.5, 44.0), 8.0
-PILOT_R, CLEAR_R, HEAD_R, HEAD_H = 0.8, 1.2, 2.2, 1.2   # M2 self-tapping pan head
+PILOT_R, CLEAR_R, HEAD_R, HEAD_H = 0.8, 1.2, 2.2, 1.2   # M2 self-tapping pan head (ears)
+M3_ZS = (20.8, 43.5)         # low pair just clears the rear wall's bottom edge; high pair under the top wall
+M3_LEN = 40.0                # head flush with the rear wall
+BOSS_W, BOSS_HZ, BOSS_H = 7.4, 7.0, 14.5   # plate boss: across X, up Z, standing height
+M3_PILOT_R, M3_CLEAR_R, M3_CSK_R, M3_CSK_H = 1.3, 1.7, 3.3, 1.6
+M3_INSERT, INSERT_R, INSERT_L = True, 2.0, 6.5   # heat-set inserts (Tim has them, 2026-11-27)
 
 tan_t = math.tan(math.radians(TILT))
 pocket_w, pocket_h = PANEL_W + 2 * FIT, PANEL_H + 2 * FIT
@@ -74,9 +84,12 @@ Y_PI = Y_PS + PI_RISE
 STACK_TOP = Y_PS + STACK_H
 FOOT_D = round(STACK_TOP + WIRE_BEND + FOOT_WALL, 1)   # depth of rear wall / rear desk contact
 FOOT_W = round(2 * FOOT_WALL + 2 * SIDE_GAP + PI_W + MID_GAP + HAT_W + 0.6)
-BOSS_X = FOOT_W / 2 - FOOT_WALL - 3.0
+M3_X = FOOT_W / 2 - FOOT_WALL - 0.5 - BOSS_W / 2   # boss clears the foot side wall by 0.5
 PI_X = -FOOT_W / 2 + FOOT_WALL + SIDE_GAP + PI_W / 2
 HAT_X = PI_X + PI_W / 2 + MID_GAP + HAT_W / 2
+BOSS_TIP = DEPTH + BOSS_H
+M3_TIP = FOOT_D - M3_LEN                               # depth the screw point reaches
+M3_POS = [(sx * M3_X, z) for sx in (-1, 1) for z in M3_ZS]
 
 
 def box(xc, w, y0, y1, z0, z1):
@@ -120,14 +133,19 @@ def make_plate():
         ear = box(sx * EAR_X, EAR_W, D_PLATE0, DEPTH, 2.8, cav_z0 + 0.3)
         p = p.union(ear).cut(cyl(sx * EAR_X, EAR_SCREW_Z, D_PLATE0 - 1, DEPTH + 1, CLEAR_R))
         p = p.union(box(sx * TAB_X, TAB_W, D_PLATE0, D_PLATE0 + TAB_T, top - 0.5, top + TAB_L))
-        for bz in BOSS_ZS:  # foot screws go in from the panel side, heads counterbored
-            p = p.cut(cyl(sx * BOSS_X, bz, D_PLATE0 - 1, DEPTH + 1, CLEAR_R))
-            p = p.cut(cyl(sx * BOSS_X, bz, D_PLATE0 - 1, D_PLATE0 + HEAD_H, HEAD_R))
     # cradles: a shelf under each board takes its weight, stubs stop it sliding sideways
     for xc, w in ((PI_X, PI_W), (HAT_X, HAT_W)):
         p = p.union(box(xc, 60, DEPTH, DEPTH + CRADLE_H, PI_Z0 - 2.4, PI_Z0 - 0.3))
         for sx in (-1, 1):
             p = p.union(box(xc + sx * (w / 2 + 1.4), 2.0, DEPTH, DEPTH + CRADLE_H, PI_Z0 + 8, PI_Z0 + 20))
+    # foot screw bosses, outboard of both boards; blind holes, the panel side of the plate stays closed
+    for x, z in M3_POS:
+        p = p.union(box(x, BOSS_W, DEPTH, BOSS_TIP, z - BOSS_HZ / 2, z + BOSS_HZ / 2))
+        if M3_INSERT:
+            p = p.cut(cyl(x, z, BOSS_TIP - INSERT_L, BOSS_TIP + 1, INSERT_R))
+            p = p.cut(cyl(x, z, M3_TIP - 2.0, BOSS_TIP, M3_CLEAR_R))
+        else:
+            p = p.cut(cyl(x, z, M3_TIP - 2.0, BOSS_TIP + 1, M3_PILOT_R))
     return p
 
 
@@ -140,10 +158,18 @@ def make_foot():
     inner = (cq.Workplane("YZ").polyline(FOOT_PROFILE).close().offset2D(-FOOT_WALL)
              .extrude(inner_w).translate((-inner_w / 2, 0, 0)))
     foot = outer.cut(inner).cut(inner.translate((0, -FOOT_WALL - 0.5, 0)))  # open to the plate
-    for sx in (-1, 1):
-        for bz in BOSS_ZS:  # full-depth columns so they print from the rear wall with no overhang
-            boss = box(sx * BOSS_X, 6.0, DEPTH, FOOT_D - 1, bz - 3, bz + 3).intersect(outer)
-            foot = foot.union(boss).cut(cyl(sx * BOSS_X, bz, DEPTH - 1, DEPTH + BOSS_LEN, PILOT_R))
+    # Guide columns for the M3 screws: they rise from the rear wall (no overhang when printed),
+    # run along the side walls and stop just short of the plate's bosses. The low column on the
+    # microSD side starts behind the card window so the card's path stays open.
+    col_x0, col_x1 = M3_X - BOSS_W / 2, FOOT_W / 2 - FOOT_WALL + 0.1
+    for x, z in M3_POS:
+        sx = 1 if x > 0 else -1
+        y0 = Y_PI + 7.0 if (sx < 0 and z == M3_ZS[0]) else BOSS_TIP + 0.3
+        col = box(sx * (col_x0 + col_x1) / 2, col_x1 - col_x0, y0, FOOT_D - 1,
+                  z - BOSS_HZ / 2, z + BOSS_HZ / 2).intersect(outer)
+        foot = foot.union(col).cut(cyl(x, z, DEPTH - 1, FOOT_D + 1, M3_CLEAR_R))
+        csk = cq.Solid.makeCone(M3_CSK_R, M3_CLEAR_R, M3_CSK_H, cq.Vector(x, FOOT_D, z), cq.Vector(0, -1, 0))
+        foot = foot.cut(cq.Workplane("XY").add(csk))
     # Port edge of the PiSugar and the Pi faces up: one notch in the top wall, open to the
     # plate side, spans the whole board width so any USB / switch position on that edge is reachable.
     foot = foot.cut(box(PI_X, PI_W + 1.0, DEPTH - 1, Y_PS + PORT_ZONE, PI_Z0 + PI_H - 0.01, FOOT_TOP + 1))
@@ -173,22 +199,42 @@ def make_dummies():
     return panel, pisugar.union(pi).union(sink).union(jumpers).union(hat)
 
 
+def make_screws(shank_r=1.5):
+    """M3x40 countersunk reference bodies, heads 0.1 under the rear wall face."""
+    s = None
+    for x, z in M3_POS:
+        head = cq.Solid.makeCone(3.0, 1.5, 1.5, cq.Vector(x, FOOT_D - 0.1, z), cq.Vector(0, -1, 0))
+        one = cyl(x, z, M3_TIP, FOOT_D - 0.1, shank_r).union(cq.Workplane("XY").add(head))
+        s = one if s is None else s.union(one)
+    return s
+
+
 if __name__ == "__main__":
     out = Path(__file__).resolve().parent.parent / "design"
     (out / "stl").mkdir(parents=True, exist_ok=True)
     frame, plate, foot = make_frame(), make_plate(), make_foot()
     panel, elec = make_dummies()
+    screws = make_screws()
+    # in the plate the screw cuts its own thread, so that pair is checked with the thread root
+    # (2.4 mm) in the pilot, or the full screw in the insert's clearance hole
+    screws_in_plate = make_screws(1.5 if M3_INSERT else 1.2)
+    if M3_INSERT:   # the brass insert itself is the thread; leave its bore out of the check
+        for x, z in M3_POS:
+            screws_in_plate = screws_in_plate.cut(cyl(x, z, BOSS_TIP - INSERT_L, BOSS_TIP, INSERT_R))
 
     # Interference checks: printed parts vs each other and vs the hardware
     pairs = {"frame∩plate": (frame, plate), "plate∩foot": (plate, foot), "frame∩foot": (frame, foot),
-             "frame∩panel": (frame, panel), "foot∩electronics": (foot, elec), "plate∩electronics": (plate, elec)}
+             "frame∩panel": (frame, panel), "foot∩electronics": (foot, elec), "plate∩electronics": (plate, elec),
+             "screws∩electronics": (screws, elec), "screws∩foot": (screws, foot),
+             "screws∩frame": (screws, frame), "screws∩panel": (screws, panel),
+             "screws∩plate (core)": (screws_in_plate, plate)}
     for name, (a, b) in pairs.items():
         v = a.intersect(b).val().Volume()
         print(f"{name:20s} {v:8.2f} mm³ {'OK' if v < 0.5 else 'CLASH'}")
 
     stand = lambda s: s.rotate((0, 0, 0), (1, 0, 0), -TILT)          # as it sits on the desk
     for name, shape in [("frame", frame), ("back_plate", plate), ("foot", foot),
-                        ("ref_panel", panel), ("ref_electronics", elec)]:
+                        ("ref_panel", panel), ("ref_electronics", elec), ("ref_screws", screws)]:
         cq.exporters.export(stand(shape), str(out / "stl" / f"assembled_{name}.stl"), tolerance=0.02)
     # print orientation: frame and plate front face down; foot rear wall down (open side up)
     bed = lambda s, y0: s.translate((0, -y0, 0)).rotate((0, 0, 0), (1, 0, 0), 90)
@@ -198,7 +244,8 @@ if __name__ == "__main__":
                             ("coupon_frame", coupon(frame), 0), ("coupon_plate", coupon(plate), D_PLATE0)]:
         cq.exporters.export(bed(shape, y0), str(out / "stl" / f"print_{name}.stl"), tolerance=0.02)
     assy = cq.Assembly()
-    for name, shape in [("frame", frame), ("back_plate", plate), ("foot", foot), ("panel", panel), ("electronics", elec)]:
+    for name, shape in [("frame", frame), ("back_plate", plate), ("foot", foot), ("panel", panel), ("electronics", elec),
+                        ("screws", screws)]:
         assy.add(stand(shape), name=name)
     assy.save(str(out / "stand.step"))
 
@@ -209,4 +256,8 @@ if __name__ == "__main__":
           f"{OUT_H - active_z0 - ACTIVE_H - WIN_MARGIN:.1f}, chin {active_z0 - WIN_MARGIN:.1f} mm")
     print(f"foot {FOOT_W:.0f} W x {FOOT_D:.1f} deep; jumper tops at depth {STACK_TOP:.1f}, inner rear wall at "
           f"{FOOT_D - FOOT_WALL:.1f} -> {FOOT_D - FOOT_WALL - STACK_TOP:.1f} mm for the wires to turn")
+    print(f"foot screws: 4x M3x{M3_LEN:.0f} countersunk at x ±{M3_X:.1f}, up {M3_ZS}; point at depth {M3_TIP:.1f}, "
+          f"boss tip {BOSS_TIP:.1f} -> {BOSS_TIP - M3_TIP:.1f} mm in the boss, {M3_TIP - DEPTH:.1f} mm short of the plate; "
+          f"boss wall {BOSS_HZ / 2 - (INSERT_R if M3_INSERT else M3_PILOT_R):.1f} mm min; "
+          f"board edge -> boss {M3_X - BOSS_W / 2 - max(-PI_X + PI_W / 2, HAT_X + HAT_W / 2):.1f} mm")
     print(f"active window corners (x, depth, up): ±{ACTIVE_W / 2}, {LIP_T}, {active_z0:.2f}..{active_z0 + ACTIVE_H:.2f}")

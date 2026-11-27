@@ -21,7 +21,9 @@ Status legend: [ ] todo · [x] done · [?] needs Tim
 | PiSugar S, 1200 mAh UPS board (pogo pins under the Pi, charges over USB-C) | 1 | have |
 | microSD ≥ 8 GB | 1 | have |
 | USB-C cable + 5 V 2 A supply (charges the PiSugar, which powers the Pi) | 1 | ? |
-| M2×6 self-tapping pan-head screws (2 plate, 4 foot) | 6 | ? |
+| M2×6 self-tapping pan-head screws (plate ears → frame chin) | 2 | ? |
+| M3×40 countersunk hex-socket screws, from the kit (foot → plate bosses, driven from the rear) | 4 | have |
+| M3 heat-set inserts, ≤ 6 mm long, for a 4.0 mm hole (pressed into the plate's boss tips) | 4 | have |
 | Double-sided foam tape, 1 mm (battery → plate, HAT → plate, behind panel) | 1 | ? |
 | Printed: frame, back plate, foot | 1 each | designed, not printed |
 
@@ -81,13 +83,30 @@ D and E need hardware on the desk.
 
 ### C. Enclosure (`cad/`)
 - [ ] Update constants from caliper measurements
-- [x] Retention: plate hooks into the top wall on two tabs + 2× M2 into the chin; foot takes 4× M2 through the plate
+- [x] Retention: plate hooks into the top wall on two tabs + 2× M2 into the chin (the chin is 3.3 mm deep
+      there, too shallow for the kit's M3)
+- [x] Foot fastened from the rear (2026-11-26): 4× M3×40 countersunk, heads flush in the rear wall, down guide
+      columns in the foot into 14.5 mm bosses on the plate, an M3 heat-set insert in each boss tip
+      (4.0 mm hole, 6.5 deep; `M3_INSERT = False` gives a 2.6 mm self-tapping pilot instead). Foot is 158 wide
+      (was 155) to fit the bosses; boards have not moved. Frame unchanged; **plate and foot must be reprinted**
+- [x] Tim's inserts suit the 4.0 mm × 6.5 mm hole (`INSERT_R`, `INSERT_L`), confirmed 2026-11-27
 - [x] Fit-test coupon — `design/stl/print_coupon_frame.stl`, `print_coupon_plate.stl`
 - [ ] Print coupon, adjust clearances, then slice + print frame, plate, foot
 - [x] Foot reworked from caliper measurements (2026-11-26): 155 wide × 53 deep, Pi stack and HAT side by side in cradles,
       port notch on top, microSD window, floor notches for the plate's ear screws
-- [ ] microSD sits ~7 mm inside the foot's side window: tweezers
+- [ ] microSD sits ~8.5 mm inside the foot's side window: tweezers
 - [ ] FFC extension + adapter stow in the ~30 mm of free depth behind the HAT — check on assembly
+
+Assembly order (everything after step 2 is done from the back; the foot comes off alone):
+1. Panel face down into the frame pocket, FPC tail folded back through the chin relief; foam pad behind it.
+2. Back plate: press the four inserts into the boss tips with a soldering iron first, flush or just below.
+   Then feed the FPC through its slot, hook the two top tabs, swing down, 2× M2×6 through the ears.
+   These stay reachable with the foot on (driver along the underside, through the foot's floor notches).
+3. Electronics onto the plate: PiSugar + Pi stack into the left cradle (foam tape under the battery), HAT into
+   the right cradle, jumper cable between them, FFC → adapter → HAT, adapter stowed behind the HAT.
+   Test the display now, while everything is exposed.
+4. Foot straight on over the bosses, then 4× M3×40 from the rear until the heads are flush. Snug only:
+   the inserts are pulled toward the boss tips. To service, undo the four screws and pull the foot off.
 
 ### D. Integration (hardware needed)
 - [ ] systemd service + timer on the Pi; boot-to-display < 60 s

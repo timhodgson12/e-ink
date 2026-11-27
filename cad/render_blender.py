@@ -41,6 +41,7 @@ objs = {
     "foot": load("foot", shell),
     "panel": load("ref_panel", mat("panel", (0.78, 0.78, 0.76), 0.4)),
     "elec": load("ref_electronics", mat("pcb", (0.02, 0.25, 0.08), 0.5)),
+    "screws": load("ref_screws", mat("steel", (0.45, 0.45, 0.47), 0.3)),  # black in reality; grey to read
 }
 
 
@@ -117,3 +118,5 @@ shot("front", (-190, -400, 150), (0, 25, 52))
 shot("rear", (260, 360, 170), (0, 25, 50))
 shot("rear_open", (260, 360, 170), (0, 25, 50), hide=("foot",))
 shot("side", (520, 30, 60), (0, 30, 56))
+# foot fastening: foot hidden, the four M3x40 screws hang where they sit, points in the plate's bosses
+shot("rear_fastening", (210, 330, 200), (0, 30, 30), hide=("foot",))
