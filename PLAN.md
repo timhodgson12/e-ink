@@ -35,7 +35,9 @@ already on the desk and driving the Pi at 1024×600 over HDMI (labwc, autologin)
       `goals.toml` was mid-edit, as designed
 - [ ] Camera-verified: every screen on the physical panel (blocked: needs power-cycle, §0b note;
       compositor output already verified via `grim`, 2026-12-03)
-- [ ] 30 min soak: both units up, free memory not trending down
+- [x] 30 min soak (2026-12-03 05:39→06:52): both units up, 100 MiB free at end vs 94 at start;
+      chromium bounced twice in the first minutes (recovered by `Restart=always`, no journal kept)
+      then stable 73 min
 - [?] Tim: one power-cycle so the boot path (autologin → units → kiosk) can be verified by camera
 
 ## 0. Proposals
