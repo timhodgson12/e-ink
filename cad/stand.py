@@ -21,12 +21,16 @@ PANEL_W, PANEL_H, PANEL_T = 170.2, 111.2, 1.12
 ACTIVE_W, ACTIVE_H = 163.2, 97.92
 BORDER_BOTTOM = 8.9          # panel edge -> active area, FPC side (assumed)
 FPC_W, FPC_X = 34.0, 8.0     # tail slot width / offset from centre (assumed)
+# The tail is bonded to the glass and cannot be replaced: the first panel died after its tail was
+# creased going into a 2.2 mm fold. It now turns in an open loop below the panel instead.
+TAIL_R = 3.0                 # bend radius the relief leaves room for
+TAIL_STRAIGHT = 1.5          # flat run below the glass edge before the bend starts
 
 # ── Design ────────────────────────────────────────────────────────────────
 TILT = 18.0                  # degrees the screen leans back
 FIT = 0.3                    # clearance per side around the panel
 LIP_T = 1.2                  # bezel thickness in front of the glass
-GAP = 2.2                    # behind panel: foam pad + FPC fold
+GAP = 2.2                    # behind panel: foam pad (the tail no longer folds in here)
 PLATE_T = 2.4
 LEDGE = 1.2                  # plate rests on this step around the pocket
 WALL, CHIN = 2.5, 7.5        # frame walls; bottom wall is thicker
@@ -90,6 +94,11 @@ HAT_X = PI_X + PI_W / 2 + MID_GAP + HAT_W / 2
 BOSS_TIP = DEPTH + BOSS_H
 M3_TIP = FOOT_D - M3_LEN                               # depth the screw point reaches
 M3_POS = [(sx * M3_X, z) for sx in (-1, 1) for z in M3_ZS]
+# Tail loop: leaves the glass edge going down, turns 180° at TAIL_R and comes up behind the plate.
+TAIL_YC = LIP_T + PANEL_T / 2 + TAIL_R                 # loop centre, depth
+TAIL_ZC = panel_z0 - TAIL_STRAIGHT                     # loop centre, height
+RELIEF_Z0 = TAIL_ZC - TAIL_R - 0.5                     # floor of the frame's relief
+SHELF_Z0 = PI_Z0 - 2.4                                 # underside of the board cradles
 
 
 def box(xc, w, y0, y1, z0, z1):
@@ -112,8 +121,8 @@ def make_frame():
                   active_z0 - WIN_MARGIN, active_z0 + ACTIVE_H + WIN_MARGIN))
     f = f.cut(box(0, pocket_w, LIP_T, D_POCKET + 0.01, pocket_z0, pocket_z0 + pocket_h))
     f = f.cut(box(0, cav_w, D_POCKET, DEPTH + 1, cav_z0, cav_z0 + cav_h))
-    # relief so the FPC tail can fold 180° behind the panel
-    f = f.cut(box(FPC_X, FPC_W, LIP_T, DEPTH + 1, cav_z0 - 2.0, pocket_z0 + 0.01))
+    # relief below the panel edge, open to the back, deep enough for the tail's TAIL_R loop
+    f = f.cut(box(FPC_X, FPC_W, LIP_T, DEPTH + 1, RELIEF_Z0, pocket_z0 + 0.01))
     cav_top = cav_z0 + cav_h
     for sx in (-1, 1):
         f = f.cut(box(sx * EAR_X, EAR_W + 0.6, D_PLATE0, DEPTH + 1, 2.2, cav_z0 + 0.01))    # ear recess
@@ -127,7 +136,8 @@ def make_frame():
 
 def make_plate():
     p = box(0, cav_w - 0.4, D_PLATE0, DEPTH, cav_z0 + 0.2, cav_z0 + cav_h - 0.2)
-    p = p.cut(box(FPC_X, FPC_W, D_PLATE0 - 1, DEPTH + 1, 9.5, 12.5))      # FPC pass-through
+    # tail notch, open at the bottom edge: the plate drops over the tail, nothing is threaded through
+    p = p.cut(box(FPC_X, FPC_W, D_PLATE0 - 1, DEPTH + 1, cav_z0, SHELF_Z0 - 0.2))
     top = cav_z0 + cav_h - 0.2
     for sx in (-1, 1):
         ear = box(sx * EAR_X, EAR_W, D_PLATE0, DEPTH, 2.8, cav_z0 + 0.3)
@@ -178,6 +188,8 @@ def make_foot():
     # the foot covers the plate's ear screws: floor notches leave room for their heads and a driver
     for sx in (-1, 1):
         foot = foot.cut(box(sx * EAR_X, EAR_W + 2.0, DEPTH - 1, 26.0, 0, 6.5 + FOOT_WALL + 0.1))
+    # and the floor is open where the tail's loop comes up behind the plate
+    foot = foot.cut(box(FPC_X, FPC_W + 1.0, DEPTH - 1, TAIL_YC + TAIL_R + 3.0, 0, 6.5 + FOOT_WALL + 0.1))
     return foot
 
 
@@ -199,6 +211,13 @@ def make_dummies():
     return panel, pisugar.union(pi).union(sink).union(jumpers).union(hat)
 
 
+def make_tail_loop():
+    """Envelope of the tail's 180° turn (TAIL_R + 0.3 all round) for the fit check."""
+    w = FPC_W - 2.0
+    return (cq.Workplane("YZ").center(TAIL_YC, TAIL_ZC).circle(TAIL_R + 0.3).extrude(w)
+            .translate((FPC_X - w / 2, 0, 0)))
+
+
 def make_screws(shank_r=1.5):
     """M3x40 countersunk reference bodies, heads 0.1 under the rear wall face."""
     s = None
@@ -215,6 +234,7 @@ if __name__ == "__main__":
     frame, plate, foot = make_frame(), make_plate(), make_foot()
     panel, elec = make_dummies()
     screws = make_screws()
+    tail = make_tail_loop()
     # in the plate the screw cuts its own thread, so that pair is checked with the thread root
     # (2.4 mm) in the pilot, or the full screw in the insert's clearance hole
     screws_in_plate = make_screws(1.5 if M3_INSERT else 1.2)
@@ -227,7 +247,9 @@ if __name__ == "__main__":
              "frame∩panel": (frame, panel), "foot∩electronics": (foot, elec), "plate∩electronics": (plate, elec),
              "screws∩electronics": (screws, elec), "screws∩foot": (screws, foot),
              "screws∩frame": (screws, frame), "screws∩panel": (screws, panel),
-             "screws∩plate (core)": (screws_in_plate, plate)}
+             "screws∩plate (core)": (screws_in_plate, plate),
+             "tail∩frame": (tail, frame), "tail∩plate": (tail, plate), "tail∩foot": (tail, foot),
+             "tail∩electronics": (tail, elec)}
     for name, (a, b) in pairs.items():
         v = a.intersect(b).val().Volume()
         print(f"{name:20s} {v:8.2f} mm³ {'OK' if v < 0.5 else 'CLASH'}")
@@ -260,4 +282,8 @@ if __name__ == "__main__":
           f"boss tip {BOSS_TIP:.1f} -> {BOSS_TIP - M3_TIP:.1f} mm in the boss, {M3_TIP - DEPTH:.1f} mm short of the plate; "
           f"boss wall {BOSS_HZ / 2 - (INSERT_R if M3_INSERT else M3_PILOT_R):.1f} mm min; "
           f"board edge -> boss {M3_X - BOSS_W / 2 - max(-PI_X + PI_W / 2, HAT_X + HAT_W / 2):.1f} mm")
+    floor = min(RELIEF_Z0 - y * tan_t for y in (LIP_T, DEPTH))
+    print(f"tail loop: R {TAIL_R:.1f} after {TAIL_STRAIGHT:.1f} mm straight; relief floor at {RELIEF_Z0:.1f}, "
+          f"{floor:.1f} mm of frame under it; comes up at depth {TAIL_YC + TAIL_R:.1f} "
+          f"({TAIL_YC + TAIL_R - DEPTH:.1f} behind the plate); plate notch {cav_z0:.1f}..{SHELF_Z0 - 0.2:.1f} up")
     print(f"active window corners (x, depth, up): ±{ACTIVE_W / 2}, {LIP_T}, {active_z0:.2f}..{active_z0 + ACTIVE_H:.2f}")
