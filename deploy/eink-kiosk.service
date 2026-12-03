@@ -1,0 +1,13 @@
+[Unit]
+Description=Goals dashboard web server (kiosk)
+Before=graphical-session.target
+
+[Service]
+ExecStart=/home/eink/e-ink/.venv/bin/python -m eink.web --port 8080
+WorkingDirectory=/home/eink/e-ink
+Restart=always
+RestartSec=3
+MemoryMax=80M
+
+[Install]
+WantedBy=graphical-session.target

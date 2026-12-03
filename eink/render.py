@@ -410,18 +410,34 @@ def _render_day(s: State, wx: Weather | None) -> Image.Image:
 
 # ── Entry points ──────────────────────────────────────────────────────────────
 
-def render(s: State, wx: Weather | None = None) -> Image.Image:
-    """Pick the screen that matches the moment, then draw it."""
+def screen_name(s: State) -> str:
+    """Which screen the moment calls for. Shared with the kiosk web UI."""
     if s.now.time() < s.day_start:
-        return _render_morning(s)
+        return "morning"
     if s.now.time() >= s.day_end:
-        return _render_evening(s)
+        return "evening"
     if not s.goals and not s.blocks:
-        return _render_empty(s)
+        return "empty"
     if s.goals and all(ok for _, ok in s.goals):
-        return _render_alldone(s)
+        return "alldone"
     now_m = mins(s.now.time())
     if not any(mins(b.start) <= now_m < mins(b.end) for b in s.blocks):
+        return "between"
+    return "day"
+
+
+def render(s: State, wx: Weather | None = None) -> Image.Image:
+    """Pick the screen that matches the moment, then draw it."""
+    name = screen_name(s)
+    if name == "morning":
+        return _render_morning(s)
+    if name == "evening":
+        return _render_evening(s)
+    if name == "empty":
+        return _render_empty(s)
+    if name == "alldone":
+        return _render_alldone(s)
+    if name == "between":
         return _render_between(s)
     return _render_day(s, wx)
 
