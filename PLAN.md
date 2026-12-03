@@ -1,9 +1,42 @@
 # E-ink goals display — plan & checklist
 
-Desk display: Waveshare 7.5" raw e-ink panel (800×480) + Raspberry Pi Zero 2 W, in a
-printed frame-and-wedge stand, showing today's goals, time blocks and habits.
+Desk display: **Hosyond 7" IPS HDMI capacitive touchscreen, 1024×600, colour** + Raspberry
+Pi Zero 2 W, showing today's goals, time blocks and habits as a Chromium kiosk
+(the 800×480 1-bit Waveshare e-ink panel died 2026-12, see §1a; enclosure work is
+superseded).
 
 Status legend: [ ] todo · [x] done · [?] needs Tim
+
+## 1a. Hardware change (2026-12-03): e-ink → HDMI LCD
+The Waveshare panel never reported ready (§A below) and is retired; the enclosure
+(§C) and the e-ink driver path are superseded, kept for the record only. Replacement,
+already on the desk and driving the Pi at 1024×600 over HDMI (labwc, autologin):
+- Hosyond 7" IPS 1024×600 HDMI + USB-C touch, `HDMI-A-1`, colour
+- Same Pi Zero 2 W + PiSugar; Raspberry Pi OS trixie, lightdm → labwc (Wayland)
+- UI: the approved design re-targeted to 1024×600 as a local web page
+  (`eink/web.py`) in Chromium `--kiosk`; same layout grammar, colour only for
+  done-ticks and the error heading
+
+## 0b. LCD kiosk build
+- [x] `eink/web.py` — stdlib HTTP server on 127.0.0.1:8080; reuses `state.py`/`weather.py`
+      and `render.screen_name()`; one page, 1024×600, no scrollbars, no network assets
+      (Ubuntu fonts served from the package), minute tick via `/fragment` swap, no reload
+- [x] Test hooks: `?at=<ISO time>`, `?data=<file>`, `?wx=0|1` on any URL
+- [x] `render.screen_name()` extracted so panel renderer and web UI share one state
+      machine; goldens unchanged, pytest green (25)
+- [x] User units `deploy/eink-kiosk{,-chromium}.service` (enabled, `graphical-session.target`),
+      chromium gated on the server's `/health`, kiosk flags: no first-run/restore/translate
+      prompts, `--no-memcheck` (Pi's low-RAM dialog), invisible cursor theme, no panel/desktop.
+      `Restart=always` on both (2026-12-03): chromium exited cleanly when the Wayland session
+      bounced and `on-failure` left the panel dark for hours
+- [x] `deploy/README.md` — what lives where, how to redeploy, how to force a screen
+- [x] Server-side screen verified on the panel output via `grim` over SSH (2026-12-03):
+      pre-day state renders correctly; error screen shown + auto-recovered while
+      `goals.toml` was mid-edit, as designed
+- [ ] Camera-verified: every screen on the physical panel (blocked: needs power-cycle, §0b note;
+      compositor output already verified via `grim`, 2026-12-03)
+- [ ] 30 min soak: both units up, free memory not trending down
+- [?] Tim: one power-cycle so the boot path (autologin → units → kiosk) can be verified by camera
 
 ## 0. Proposals
 - [x] UI mockup, native 800×480 1-bit — `design/ui_mockup.png` (`eink/render.py`)
@@ -39,7 +72,8 @@ it sits in its own cradle beside the Pi.
 
 ### Still to verify
 - [?] Panel variant on the label: plain B/W **V2** vs **(B)** tri-colour vs **(G)**/HD — decides the driver
-- [?] Panel bottom border (assumed 8.9 mm), FPC tail position/width
+- [?] Panel bottom border (assumed 8.9 mm), FPC tail position/width/length, and which face of the glass it
+      leaves from — measure on the dead panel before reprinting
 - [?] Estimates inside the 36.1 mm stack: Pi PCB 16.5 mm above the battery face (sets the microSD
       window and port notch, both oversized to cover it); HAT thickness 13 mm
 - [?] PiSugar power switch location
@@ -48,9 +82,10 @@ it sits in its own cradle beside the Pi.
 - [?] **Interim: Pi 5 as the bridge** until the Zero 2 W's SD reader arrives (Wed 2026-11-25 evening).
       Same 40-pin header, so the driver HAT fits. Pi 5 needs the gpiozero/lgpio-based Waveshare driver
       (RPi.GPIO does not work on a Pi 5). Does not fit the printed foot — bench use only.
-- [?] Pi flashed with Raspberry Pi OS Lite 64-bit, Wi-Fi + SSH key set in Imager,
-      hostname (suggest `eink.local`), SPI enabled (`raspi-config`)
-- [?] Passwordless `ssh eink.local` from this machine
+- [x] Pi Zero 2 W up (2026-11-27): Raspberry Pi OS desktop (trixie), hostname `eink`, SPI on, Wi-Fi power
+      saving off. On the `TV` SSID for now: it cannot join the mixed WPA2/WPA3 SSIDs
+- [x] Passwordless SSH over Tailscale: `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 eink@eink`
+      (sudo on the Pi still asks for a password)
 - [?] Camera pointed at the screen and readable from this machine
       (USB webcam on the PC → `/dev/video*`, or Pi camera → capture over SSH)
 - [?] Printer + filament choice (prusa-print skill → CORE One). Matte dark PETG/PLA suggested.
@@ -64,12 +99,20 @@ it sits in its own cradle beside the Pi.
 Phases A–C are independent and can go to parallel sub-agents once §0–3 are settled;
 D and E need hardware on the desk.
 
-### A. Display driver (`eink/display.py`, `eink/main.py`)
+### A. Display driver (`eink/display.py`, `eink/main.py`) — **SUPERSEDED by §1a** (code kept)
 - [x] `EpdDisplay` wrapper (full + partial refresh, sleeps between updates) — **untested, no hardware yet**
 - [x] Refresh policy: redraw each minute if changed, full refresh on start and hourly
 - [x] Test pattern for the camera loop — `python -m eink.testpattern`, `design/testpattern.png`
 - [x] `PngDisplay` backend so everything runs on a PC
-- [ ] Confirm method names against the driver actually installed on the Pi; check polarity/rotation
+- [x] Driver on the Pi (2026-11-27): Waveshare `e-Paper` repo, Python lib only, in `~/waveshare-e-Paper`, linked
+      into `~/e-ink/.venv` by a `.pth` file. `epd7in5_V2` imports; `init_part` / `display_Partial` exist
+- [ ] First picture — blocked (2026-11-30): the panel never reports ready. With HAT power on, BUSY is held
+      low (reads 0 under pull-up and pull-down) through reset, power-on (0x04) and power-off; with HAT power
+      off it floats. Same result with the panel tail straight into the HAT and through the adapter +
+      extension after reseating, no undervoltage. Earlier Pi reboots during panel power-on (a short in the
+      adapter/extension chain) are gone since reseating. Suspect: the panel's bonded tail was creased hard
+      while fitting the enclosure; it cannot be replaced, so that means a new panel. Then check
+      polarity/rotation
 
 ### B. Data + rendering (`eink/render.py`, `eink/state.py`)
 - [x] State loaded from a TOML file (`data/goals.example.toml` → copy to `data/goals.toml`); default until §3 is decided
@@ -81,7 +124,7 @@ D and E need hardware on the desk.
 - [x] Weather: Pi-side cached Open-Meteo fetch (no key, hourly), degrades to no dock — `eink/weather.py`;
       goldens + state-selection tests regenerated
 
-### C. Enclosure (`cad/`)
+### C. Enclosure (`cad/`) — **SUPERSEDED by §1a** (no enclosure for the LCD yet)
 - [ ] Update constants from caliper measurements
 - [x] Retention: plate hooks into the top wall on two tabs + 2× M2 into the chin (the chin is 3.3 mm deep
       there, too shallow for the kit's M3)
@@ -89,6 +132,11 @@ D and E need hardware on the desk.
       columns in the foot into 14.5 mm bosses on the plate, an M3 heat-set insert in each boss tip
       (4.0 mm hole, 6.5 deep; `M3_INSERT = False` gives a 2.6 mm self-tapping pilot instead). Foot is 158 wide
       (was 155) to fit the bosses; boards have not moved. Frame unchanged; **plate and foot must be reprinted**
+- [x] Tail relief reworked (2026-11-30) after the first panel's tail was creased: the tail now turns in an open
+      3 mm-radius loop below the glass edge (was a ~1 mm fold in the 2.2 mm gap). Frame relief floor down to
+      4.0 (1.6 mm of frame left under it), plate slot replaced by a notch open at the bottom edge so nothing
+      is threaded, foot floor opened where the loop comes up. Loop envelope is in the interference check.
+      **Frame, plate and foot must all be reprinted**
 - [x] Tim's inserts suit the 4.0 mm × 6.5 mm hole (`INSERT_R`, `INSERT_L`), confirmed 2026-11-27
 - [x] Fit-test coupon — `design/stl/print_coupon_frame.stl`, `print_coupon_plate.stl`
 - [ ] Print coupon, adjust clearances, then slice + print frame, plate, foot
@@ -98,9 +146,11 @@ D and E need hardware on the desk.
 - [ ] FFC extension + adapter stow in the ~30 mm of free depth behind the HAT — check on assembly
 
 Assembly order (everything after step 2 is done from the back; the foot comes off alone):
-1. Panel face down into the frame pocket, FPC tail folded back through the chin relief; foam pad behind it.
+1. Panel face down into the frame pocket; foam pad behind it. Leave the tail hanging straight out past the
+   bottom edge — never fold or pinch it, it cannot be replaced.
 2. Back plate: press the four inserts into the boss tips with a soldering iron first, flush or just below.
-   Then feed the FPC through its slot, hook the two top tabs, swing down, 2× M2×6 through the ears.
+   Hook the two top tabs, swing down so the bottom notch drops over the tail, 2× M2×6 through the ears.
+   Then let the tail roll back in a loose loop through the relief and up behind the plate.
    These stay reachable with the foot on (driver along the underside, through the foot's floor notches).
 3. Electronics onto the plate: PiSugar + Pi stack into the left cradle (foam tape under the battery), HAT into
    the right cradle, jumper cable between them, FFC → adapter → HAT, adapter stowed behind the HAT.
@@ -108,18 +158,18 @@ Assembly order (everything after step 2 is done from the back; the foot comes of
 4. Foot straight on over the bosses, then 4× M3×40 from the rear until the heads are flush. Snug only:
    the inserts are pulled toward the boss tips. To service, undo the four screws and pull the foot off.
 
-### D. Integration (hardware needed)
-- [ ] systemd service + timer on the Pi; boot-to-display < 60 s
-- [ ] Camera loop: capture → deskew → diff against the rendered frame → fix ghosting/alignment
-- [ ] Assemble; check window alignment and cable strain
+### D. Integration — **e-ink items superseded by §1a; kiosk items in §0b**
+- [x] ~~systemd service + timer on the Pi~~ → user units `eink-kiosk{,-chromium}`, boot-to-dashboard < 60 s (pending camera check, §0b)
+- [ ] Assemble the LCD into a stand/enclosure (future; §C knowledge carries over)
 
 ### E. Polish
 - [ ] Goal check-off input path
 - [ ] Night mode / quiet hours, low-contrast-safe layout tweaks from camera review
 
 ## Commands
-- UI on a PC: `.venv/bin/python -m eink.main --once --data data/goals.example.toml --at 2026-11-23T10:42 --out design/ui_mockup.png`
 - Tests: `.venv/bin/python -m pytest -q` (regenerate goldens with `UPDATE_GOLDEN=1`)
-- On the Pi: `python -m eink.main` (service file in `deploy/eink.service`)
-- CAD + interference check: `.venv/bin/python cad/stand.py`
+- Kiosk server (PC or Pi): `.venv/bin/python -m eink.web --port 8080`; screens:
+  `?at=2026-11-23T10:42`, `?data=path.toml`, `?wx=0|1` (see `deploy/README.md`)
+- Legacy panel render: `.venv/bin/python -m eink.main --once --data data/goals.example.toml --at 2026-11-23T10:42 --out design/ui_mockup.png`
+- CAD + interference check (superseded): `.venv/bin/python cad/stand.py`
 - Renders: `blender -b --python cad/render_blender.py`
