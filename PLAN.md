@@ -83,8 +83,8 @@ green in tests. Deploy target is the Pi 4 `goalboard`, user `kiosk`.
       goal/habit; night colours from 20:00 as decided (code had 22:30); a `goals.toml`
       that stops parsing now raises the error screen on the running page; the board
       follows midnight; request failures are logged; tests no longer depend on the date
-- [ ] Tim: set the weather location (`EINK_LAT` / `EINK_LON` in
-      `~/goalboard/data/kiosk.env` on the Pi); the default is a placeholder
+- [x] Weather location set on the Pi: Columbus, Ohio (`EINK_LAT` / `EINK_LON` in
+      `~/goalboard/data/kiosk.env`)
 - [ ] Tim: one-minute finger test on the glass (swipe days, tick, undo, habits,
       weather, wrap-up picks)
 
