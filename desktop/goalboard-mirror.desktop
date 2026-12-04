@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Goalboard
+Comment=The desk goals display, mirrored from the Pi
+Exec=@BIN@
+Icon=goalboard-mirror
+Terminal=false
+Categories=Utility;
+StartupWMClass=goalboard-mirror

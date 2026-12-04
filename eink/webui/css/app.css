@@ -83,6 +83,12 @@ button {
   touch-action: pan-y;
 }
 
+/* desktop mirror (?desk=1): a mouse needs its pointer back; app.js scales the
+   1024x600 page to the window. The panel never sets the flag. */
+html.desk { margin: 0 auto; }            /* centred when the window is wider */
+html.desk body { cursor: default; }
+html.desk button, html.desk [data-action] { cursor: pointer; }
+
 /* ---------- shared top bar ---------- */
 
 .topbar {

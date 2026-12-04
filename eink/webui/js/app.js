@@ -9,6 +9,9 @@
      &wx=none                  (weather unavailable → no dock)
      &modal=daily|weekly      &scroll=1 &edge=titles,overlap &bad=1
      &month=YYYY-MM            &pick=0,2 &wrapDone=1 (wrap-up states)
+     &desk=1                   (desktop mirror window: pointer shown, page scaled
+                                to the window, arrow keys change day, board
+                                re-read every 5 s; the panel never sets it)
    Navigation re-renders in place (history.replaceState, no reload), so ticks
    survive it. Data comes from GET /api/board (the query string is forwarded);
    every user action is applied optimistically and POSTed to the server, rolled
@@ -30,10 +33,20 @@
   const localIso = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; };
   TODAY = D.TODAY || localIso();
   let pending = 0;           // server writes in flight; the minute refresh waits for them
+  let writes = 0;            // writes ever started: a board fetched across one is stale
+  let lastBoard = "";        // desk=1: re-render only when the board text changed
 
   // ---------- query (mutable: go() patches it in place) ----------
   const Q = new URLSearchParams(location.search);
   const q = (k, dflt) => (Q.has(k) ? Q.get(k) : dflt);
+
+  // ---------- desktop mirror (desk=1): same board in a mouse-driven window ----------
+  const desk = Q.has("desk");
+  if (desk) {
+    document.documentElement.classList.add("desk");
+    const fit = () => { document.documentElement.style.zoom = Math.min(innerWidth / 1024, innerHeight / 600); };
+    fit(); window.addEventListener("resize", fit);
+  }
 
   // ---------- time helpers ----------
   const mins = (hm) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };
@@ -100,7 +113,7 @@
   // A failed POST reverts the local change and says so; the minute refresh
   // re-reads the server's board anyway, so no state can diverge for long.
   function api(path, body, revert) {
-    pending++;
+    pending++; writes++;
     // the query rides along: ?data=/&at= select the same board the POST targets
     fetch(path + location.search, { method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(body) })
@@ -790,6 +803,12 @@
     const to = dx < 0 ? (VIEW < D.LAST ? addDays(VIEW, 1) : null) : (VIEW > D.FIRST ? addDays(VIEW, -1) : null); // stay inside the sampled range
     if (to) go({ day: to === TODAY ? null : to });
   };
+  if (desk) window.addEventListener("keydown", (e) => { // arrow keys = day swipe
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step || !swipeable()) return;
+    const to = addDays(VIEW, step);
+    if (to >= D.FIRST && to <= D.LAST) go({ day: to === TODAY ? null : to });
+  });
   // A sideways touch drag must not leave a fling behind: Chromium swallows the
   // next tap to "stop" it, even though touch-action already blocks the pan.
   let ts = null;
@@ -950,10 +969,17 @@
     }
     if (!nightWindow()) woke = false;     // a tap stays effective until morning
     let refreshed = false;
-    if (!pinned && !pending && minuteChanged) {
+    // the desktop mirror re-reads every tick while visible, so a tick on the
+    // glass shows within seconds; the panel keeps its once-a-minute read
+    if (!pinned && !pending && (minuteChanged || (desk && !document.hidden))) {
       try {
+        const w = writes;
         const r = await fetch("/api/board" + location.search);
-        const j = await r.json();
+        const t = await r.text();
+        const j = JSON.parse(t);
+        if (w !== writes) throw new Error("stale"); // ticked meanwhile: next pass
+        if (desk && !minuteChanged && t === lastBoard) return;
+        lastBoard = t;
         // a goals.toml that stopped parsing is shown, not hidden behind the
         // last good board: the error screen is how Tim finds the typo
         const wasToday = TODAY;

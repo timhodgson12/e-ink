@@ -9,6 +9,8 @@
      &wx=none                  (weather unavailable → no dock)
      &modal=daily|weekly      &scroll=1 &edge=titles,overlap &bad=1
      &month=YYYY-MM            &pick=0,2 &wrapDone=1 (wrap-up states)
+     &desk=1                   (desktop mirror window: pointer shown, page scaled
+                                to the window)
    Navigation re-renders in place (history.replaceState, no reload), so ticks
    survive it. Nothing persists across a reload; sample data is js/data.js. */
 
@@ -22,6 +24,13 @@
   // ---------- query (mutable: go() patches it in place) ----------
   const Q = new URLSearchParams(location.search);
   const q = (k, dflt) => (Q.has(k) ? Q.get(k) : dflt);
+
+  // ---------- desktop mirror (desk=1): same board in a mouse-driven window ----------
+  if (Q.has("desk")) {
+    document.documentElement.classList.add("desk");
+    const fit = () => { document.documentElement.style.zoom = Math.min(innerWidth / 1024, innerHeight / 600); };
+    fit(); window.addEventListener("resize", fit);
+  }
 
   // ---------- time helpers ----------
   const mins = (hm) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };

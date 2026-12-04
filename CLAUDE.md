@@ -11,6 +11,8 @@ The e-ink panel, Pi Zero and printed stand it started with are retired.
   Keep the two in step for anything visual; gesture handling was tuned on the panel.
 - `tests/e2e/` — browser audit of the real server (`audit.js`) and panel tooling.
 - `deploy/` — systemd user units and the deploy steps.
+- `desktop/` — mirror window for the Linux desktop: SSH port-forward to the Pi's server plus a
+  Chrome app window (`?desk=1`). No second server, no copy of the data.
 - Legacy, kept green: `eink/render.py` (e-ink panel image, goldens), `eink/web.py`
   (first server-rendered kiosk page), `eink/state.py`, `eink/display.py`.
 - `cad/stand.py` — superseded enclosure; parametric CadQuery model; prints an interference check and writes `design/stl/`.

@@ -88,6 +88,25 @@ green in tests. Deploy target is the Pi 4 `goalboard`, user `kiosk`.
 - [ ] Tim: one-minute finger test on the glass (swipe days, tick, undo, habits,
       weather, wrap-up picks)
 
+## 0d. Desktop mirror (2026-12-04)
+
+The panel's board in a window on the Linux desktop; one state, on the Pi.
+
+- [x] `desktop/goalboard_mirror.py` — SSH local forward over Tailscale to the Pi's
+      `127.0.0.1:8080` (server still loopback-only), waits for `/health`, Chrome
+      `--app` window with its own profile; tunnel closed with the window, re-opened
+      if it drops, clear message if the Pi is unreachable
+- [x] `?desk=1` page switch (`eink/webui/`, visual part mirrored in `design/touch/`):
+      pointer shown, page scaled to the window, ←/→ change day, board re-read every
+      5 s while visible. Panel unchanged. Night mirrored faithfully (click wakes);
+      `--query theme=dim` / `state=day` override from the desktop only
+- [x] `desktop/install.sh` — launcher copy in `~/.local/bin`, app-menu entry, icon
+- [x] Verified live (2026-12-04): habit ticked in the window → Pi `/api/board`,
+      unticked again; tick via the Pi's API → window within 7 s; tunnel killed →
+      reconnected; window closed → tunnel gone. `app.js`/`app.css` copied to the Pi
+- [ ] Tim: try it from the app menu ("Goalboard"); say if the night screen should
+      be skipped on the desktop by default
+
 ### Defaults pending Tim (each a small change to reverse)
 
 Unconfirmed; built as stated so Tim can flip any one of them cheaply:
@@ -240,6 +259,7 @@ Assembly order (everything after step 2 is done from the back; the foot comes of
 - Browser audit against the real server: `node tests/e2e/audit.js` (needs Chrome;
   about 4 min); regenerate its dataset with `.venv/bin/python tests/e2e/gen_story.py`
 - Deploy to the Pi: see `deploy/README.md`
+- Desktop mirror window: `desktop/goalboard_mirror.py` (app menu: `desktop/install.sh`; see `desktop/README.md`)
 - Legacy panel render: `.venv/bin/python -m eink.main --once --data data/goals.example.toml --at 2026-11-23T10:42 --out design/ui_mockup.png`
 - CAD + interference check (superseded): `.venv/bin/python cad/stand.py`
 - Renders: `blender -b --python cad/render_blender.py`
