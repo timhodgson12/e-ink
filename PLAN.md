@@ -84,10 +84,11 @@ it sits in its own cradle beside the Pi.
 - [?] **Interim: Pi 5 as the bridge** until the Zero 2 W's SD reader arrives (Wed 2026-11-25 evening).
       Same 40-pin header, so the driver HAT fits. Pi 5 needs the gpiozero/lgpio-based Waveshare driver
       (RPi.GPIO does not work on a Pi 5). Does not fit the printed foot — bench use only.
-- [x] Pi Zero 2 W up (2026-11-27): Raspberry Pi OS desktop (trixie), hostname `eink`, SPI on, Wi-Fi power
-      saving off. On the `TV` SSID for now: it cannot join the mixed WPA2/WPA3 SSIDs
-- [x] Passwordless SSH over Tailscale: `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 eink@eink`
-      (sudo on the Pi still asks for a password)
+- [x] Raspberry Pi 4 Model B 4 GB up (2026-12-03), replacing the Pi Zero 2 W (`eink`, retired):
+      Raspberry Pi OS 64-bit desktop (trixie), hostname `goalboard`, user `kiosk`, Wi-Fi power saving off.
+      On the `nacho-iot` SSID
+- [x] Tailscale-only access: `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 kiosk@goalboard`
+      (100.115.244.87; passwordless sudo; ufw denies all inbound except on `tailscale0`, so no LAN SSH)
 - [?] Camera pointed at the screen and readable from this machine
       (USB webcam on the PC → `/dev/video*`, or Pi camera → capture over SSH)
 - [?] Printer + filament choice (prusa-print skill → CORE One). Matte dark PETG/PLA suggested.
