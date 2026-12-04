@@ -1,10 +1,12 @@
 [Unit]
-Description=Goals dashboard web server (kiosk)
+Description=Goalboard touch kiosk server
 Before=graphical-session.target
 
 [Service]
-ExecStart=/home/eink/e-ink/.venv/bin/python -m eink.web --port 8080
-WorkingDirectory=/home/eink/e-ink
+ExecStart=/home/kiosk/goalboard/.venv/bin/python -m eink.kiosk --port 8080
+WorkingDirectory=/home/kiosk/goalboard
+# optional: EINK_LAT= / EINK_LON= for the weather location
+EnvironmentFile=-/home/kiosk/goalboard/data/kiosk.env
 Restart=always
 RestartSec=3
 MemoryMax=80M

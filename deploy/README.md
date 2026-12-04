@@ -1,54 +1,59 @@
-# Deploying to the Pi (HDMI kiosk, 1024x600)
+# Deploying the goalboard (Pi 4, 1024x600 touch kiosk)
 
-The e-ink panel died; the display is now a Hosyond 7" IPS HDMI touchscreen and the
-dashboard is a Chromium kiosk page served locally. Nothing here needs root: all files
-live in the `eink` user's home.
+A Raspberry Pi 4 (`goalboard`, user `kiosk`, reachable over Tailscale only) drives a
+Hosyond 7" HDMI touchscreen. Chromium in kiosk mode shows the touch UI served by
+`eink.kiosk` on `127.0.0.1:8080`. Nothing here needs root.
+
+    SSH="ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519"
 
 ## Repo files -> Pi locations
 
-| repo file | on the Pi |
+| repo | on the Pi |
 |---|---|
-| `eink/` (whole package) | `~/e-ink/eink/` (venv at `~/e-ink/.venv`) |
-| `data/goals.toml` | `~/e-ink/data/goals.toml` |
-| `deploy/eink-kiosk.service` | `~/.config/systemd/user/` |
-| `deploy/eink-kiosk-chromium.service` | `~/.config/systemd/user/` |
+| `eink/` (package, incl. `webui/` and `fonts/`) | `~/goalboard/eink/` |
+| `data/goals.toml` | `~/goalboard/data/goals.toml` (the plan; the app never writes it) |
+| `deploy/eink-kiosk.service`, `deploy/eink-kiosk-chromium.service` | `~/.config/systemd/user/` |
 
-Deploy:
+Created on the Pi, never in the repo:
 
-    rsync -a --exclude __pycache__ eink/ eink@eink:e-ink/eink/
-    scp deploy/eink-kiosk*.service eink@eink:.config/systemd/user/
-    ssh eink@eink systemctl --user daemon-reload
+- `~/goalboard/.venv` — `python3 -m venv .venv` (the kiosk server is stdlib only).
+- `~/goalboard/data/goals.state.json` — everything ticked on the glass: completion,
+  habit ticks, carry decisions, tomorrow's picks, and a snapshot of each day's plan.
+  **Never overwrite or delete it on deploy.** A state file that will not parse is
+  moved to `goals.state.json.corrupt` and a fresh one started.
+- `~/goalboard/data/weather.json` — forecast cache, refreshed hourly by the server.
+- `~/goalboard/data/kiosk.env` — optional, `EINK_LAT=` / `EINK_LON=` for the weather
+  location. Without it the forecast is for a placeholder location.
+- `~/.config/labwc/autostart` — starts both units once the Wayland session is up
+  (`graphical-session.target` cannot be started by hand on trixie) and a plain
+  keyring so Chromium shows no password dialog.
 
-## Pi-side files (not in the repo, created once)
+## Deploy code
 
-- `~/.config/labwc/autostart` — kiosk session: runs kanshi + xdg autostart, then
-  `systemctl --user start graphical-session.target` (which pulls in both units).
-  Replaces the stock autostart, so no desktop icons / panel / cursor apps.
-- `~/.config/labwc/environment` — stock keymap plus `XCURSOR_THEME=Invisible`.
-- `~/.icons/Invisible/` — 1x1 transparent cursor theme, so the kiosk has no visible
-  pointer. Screen blanking is handled by labwc not starting the DPMS/blank helpers and
-  by Chromium; `wlopm` can be used to re-enable if ever needed.
+    rsync -a --delete --exclude __pycache__ -e "$SSH" eink/ kiosk@goalboard:goalboard/eink/
+    rsync -a -e "$SSH" deploy/eink-kiosk*.service kiosk@goalboard:.config/systemd/user/
+    $SSH kiosk@goalboard 'systemctl --user daemon-reload && systemctl --user restart eink-kiosk eink-kiosk-chromium'
 
-Both units are `enabled` (user units, tied to `graphical-session.target`):
+Both units are enabled (`systemctl --user enable eink-kiosk eink-kiosk-chromium`).
+The Chromium unit waits for `/health`, so start order takes care of itself, and both
+restart on failure.
 
-    systemctl --user enable eink-kiosk.service eink-kiosk-chromium.service
+## Update the plan
 
-`eink-kiosk-chromium` waits for `http://127.0.0.1:8080/health` before launching, so boot
-order is automatic. The server binds 127.0.0.1 only.
+    rsync -a -e "$SSH" data/goals.toml kiosk@goalboard:goalboard/data/
 
-## Forcing a screen (testing)
+The page re-reads the board every minute: no restart. A file that does not parse
+puts the error screen up until it is fixed.
 
-Any state, any data, on the panel or a laptop:
+## Check it
 
-    http://127.0.0.1:8080/?at=2026-11-23T07:20          # morning
-    ...?at=2026-11-23T12:20                             # between blocks
-    ...?at=2026-11-23T19:05                             # evening
-    ...?at=2026-11-26T09:00                             # empty day
-    ...?data=/tmp/alldone.toml&at=2026-11-23T16:10      # all done
-    ...?wx=0 / wx=1                                     # force weather dock off/on
-    ...?data=/tmp/bad.toml                              # broken-file error screen
+    $SSH kiosk@goalboard 'systemctl --user is-active eink-kiosk eink-kiosk-chromium; curl -s 127.0.0.1:8080/health'
+    $SSH kiosk@goalboard 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 grim -' > panel.png   # what the compositor shows
 
-## Sudo-needing one-offs (Tim)
+## Forcing a screen (test hooks)
 
-None outstanding. A power-cycle is enough to prove the boot path; sudo has never been
-needed for the kiosk itself.
+Query switches on `http://127.0.0.1:8080/`, listed at the top of
+`eink/webui/js/app.js`: `at=2026-12-03T10:42` pins the clock, `data=data/story.toml`
+picks another plan (only `.toml` files inside `data/`), `state=`, `screen=week|month`,
+`theme=night`, `wx=none`, `bad=1`. `tests/e2e/panel_sweep.sh` walks them on the panel
+through a temporary unit drop-in and removes it afterwards.

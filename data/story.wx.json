@@ -1,0 +1,166 @@
+{
+ "current": {
+  "temp": 9,
+  "low": 3,
+  "cond": "Light rain",
+  "icon": "rain",
+  "pop": 62,
+  "note": "rain likely from 14:00"
+ },
+ "hours": [
+  {
+   "h": "06:00",
+   "temp": 4.0,
+   "precip": 56,
+   "wind": 10
+  },
+  {
+   "h": "07:00",
+   "temp": 3.5,
+   "precip": 73,
+   "wind": 17
+  },
+  {
+   "h": "08:00",
+   "temp": 3.0,
+   "precip": 77,
+   "wind": 19
+  },
+  {
+   "h": "09:00",
+   "temp": 4.0,
+   "precip": 85,
+   "wind": 18
+  },
+  {
+   "h": "10:00",
+   "temp": 6.0,
+   "precip": 78,
+   "wind": 21
+  },
+  {
+   "h": "11:00",
+   "temp": 8.0,
+   "precip": 76,
+   "wind": 22
+  },
+  {
+   "h": "12:00",
+   "temp": 9.5,
+   "precip": 75,
+   "wind": 18
+  },
+  {
+   "h": "13:00",
+   "temp": 10.5,
+   "precip": 70,
+   "wind": 17
+  },
+  {
+   "h": "14:00",
+   "temp": 11.5,
+   "precip": 51,
+   "wind": 16
+  },
+  {
+   "h": "15:00",
+   "temp": 12.0,
+   "precip": 36,
+   "wind": 14
+  },
+  {
+   "h": "16:00",
+   "temp": 12.5,
+   "precip": 28,
+   "wind": 15
+  },
+  {
+   "h": "17:00",
+   "temp": 12.0,
+   "precip": 26,
+   "wind": 15
+  },
+  {
+   "h": "18:00",
+   "temp": 11.5,
+   "precip": 19,
+   "wind": 19
+  },
+  {
+   "h": "19:00",
+   "temp": 11.0,
+   "precip": 30,
+   "wind": 20
+  },
+  {
+   "h": "20:00",
+   "temp": 10.5,
+   "precip": 38,
+   "wind": 24
+  },
+  {
+   "h": "21:00",
+   "temp": 9.5,
+   "precip": 41,
+   "wind": 18
+  }
+ ],
+ "daily": [
+  {
+   "date": "2026-12-03",
+   "hi": 12,
+   "lo": 3,
+   "cond": "Light rain",
+   "icon": "rain",
+   "pop": 62
+  },
+  {
+   "date": "2026-12-04",
+   "hi": 9,
+   "lo": 3,
+   "cond": "Overcast",
+   "icon": "cloud",
+   "pop": 46
+  },
+  {
+   "date": "2026-12-05",
+   "hi": 6,
+   "lo": 1,
+   "cond": "Light rain",
+   "icon": "rain",
+   "pop": 70
+  },
+  {
+   "date": "2026-12-06",
+   "hi": 8,
+   "lo": 3,
+   "cond": "Light rain",
+   "icon": "rain",
+   "pop": 29
+  },
+  {
+   "date": "2026-12-07",
+   "hi": 6,
+   "lo": 1,
+   "cond": "Light rain",
+   "icon": "rain",
+   "pop": 90
+  },
+  {
+   "date": "2026-12-08",
+   "hi": 9,
+   "lo": 4,
+   "cond": "Overcast",
+   "icon": "cloud",
+   "pop": 76
+  },
+  {
+   "date": "2026-12-09",
+   "hi": 11,
+   "lo": 6,
+   "cond": "Light rain",
+   "icon": "rain",
+   "pop": 43
+  }
+ ]
+}

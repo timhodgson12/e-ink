@@ -2,3 +2,8 @@
 __pycache__/
 .pytest_cache/
 data/weather.json
+data/*.state.json
+data/*.state.json.*
+data/weather.json.tmp
+data/kiosk.env
+data/live-edit.toml

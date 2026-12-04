@@ -40,6 +40,70 @@ already on the desk and driving the Pi at 1024×600 over HDMI (labwc, autologin)
       then stable 73 min
 - [?] Tim: one power-cycle so the boot path (autologin → units → kiosk) can be verified by camera
 
+## 0c. Touch kiosk (2026-12-03): the approved mockups become the app
+
+The `design/touch/` mockups are promoted to the real kiosk front-end (`eink/webui/`,
+served by `eink/kiosk.py` from inside the package — no build step, no frameworks, no
+network assets). The old server-rendered page (`eink/web.py`) is superseded but kept
+green in tests. Deploy target is the Pi 4 `goalboard`, user `kiosk`.
+
+- [x] `eink/boardstate.py` — state store: JSON next to `goals.toml`, atomic writes
+      (temp + rename); per-day completion, habit ticks, carry decisions, wrap-up
+      picks; past-day plan snapshots so history survives edits to `goals.toml`;
+      merge of plan + state is what the API serves
+- [x] `eink/kiosk.py` — HTTP server (stdlib, 127.0.0.1 only): static `webui/`,
+      `GET /api/board` (everything the mockup DATA held + carry/wrap + error state),
+      write endpoints: goal tick, habit tick, carry move/drop/restore, picks save/clear
+- [x] `eink/webui/` — mockup front-end verbatim (gestures untouched), `js/data.js`
+      replaced by `/api/board`, mutations optimistic via API with rollback, scenario
+      query switches kept as test hooks
+- [x] `eink/weather.py` — hourly + 7-day forecast added, same disk cache, unavailable
+      ⇒ null (dock disappears); display °F / mph (render-layer, as mockup)
+- [x] Night: `theme=night` + reduced screen auto by clock (see defaults below); tap wakes
+- [x] `deploy/` — Pi 4 units (server + Chromium gated on `/health`, wayland kiosk
+      flags, no memcheck, no debug port), rsync target `kiosk@goalboard:~/goalboard`,
+      documented in `deploy/README.md`
+- [x] Tests: plan+state merge, every write endpoint, atomic write, unreadable-goals
+      error, weather unavailable
+- [x] Headless Chrome 1024×600 vs real server: every `capture.js` scenario, both
+      themes, measured (errors / overflow / clipped text / target size / contrast)
+      vs the mockup captures
+- [x] Scripted touch vs real server: swipes both directions from every region, tap
+      after swipe, tick/untick/undo, toast expiry, habits, weather modal, wrap-up
+      picks + confirm, carry-over; persistence across server restart; live
+      `goals.toml` edit reflected ≤ 1 min
+- [x] On the Pi: deployed, units enabled, one reboot → kiosk up unattended; `grim`
+      capture per screen; camera cross-check; 30 min soak with memory start/end
+- [x] Retire the hand-run kiosk and `~/touch` on the Pi
+
+- [x] Review pass (2026-12-04): state file saved only when it changes (was rewritten
+      on every minute poll); corrupt state kept aside as `.corrupt`; weather fetched by
+      a background thread, never inside a page load, and a cache from another day is
+      not served; `data=` confined to `data/*.toml`; writes need JSON and an existing
+      goal/habit; night colours from 20:00 as decided (code had 22:30); a `goals.toml`
+      that stops parsing now raises the error screen on the running page; the board
+      follows midnight; request failures are logged; tests no longer depend on the date
+- [ ] Tim: set the weather location (`EINK_LAT` / `EINK_LON` in
+      `~/goalboard/data/kiosk.env` on the Pi); the default is a placeholder
+- [ ] Tim: one-minute finger test on the glass (swipe days, tick, undo, habits,
+      weather, wrap-up picks)
+
+### Defaults pending Tim (each a small change to reverse)
+
+Unconfirmed; built as stated so Tim can flip any one of them cheaply:
+
+1. **Carry-over** — every goal left open yesterday is offered on the morning screen;
+   *Today* moves it (top of today's list), *Drop* archives it in the state file
+   (never deletes).
+2. **Tomorrow's top 3** — pinned above the rest of that day's goals; order otherwise
+   untouched.
+3. **Past days read-only** — except habits, tickable for yesterday until noon.
+4. **Habit streaks** — any missed day breaks the streak; no rest days.
+5. **Night** — reduced screen 22:30–06:30; night theme from 20:00 (until 06:30).
+6. **Evening** — goals stay tickable after 18:00 inside the wrap-up; tomorrow is a
+   read-only plan.
+7. **Week/Month** — tap-through to the day; no extra back gesture.
+
 ## 0. Proposals
 - [x] UI mockup, native 800×480 1-bit — `design/ui_mockup.png` (`eink/render.py`)
 - [x] Stand proposal — `design/stand_proposal.png`, STLs in `design/stl/`, `design/stand.step` (`cad/stand.py`)
@@ -171,8 +235,11 @@ Assembly order (everything after step 2 is done from the back; the foot comes of
 
 ## Commands
 - Tests: `.venv/bin/python -m pytest -q` (regenerate goldens with `UPDATE_GOLDEN=1`)
-- Kiosk server (PC or Pi): `.venv/bin/python -m eink.web --port 8080`; screens:
-  `?at=2026-11-23T10:42`, `?data=path.toml`, `?wx=0|1` (see `deploy/README.md`)
+- Kiosk server (PC or Pi): `.venv/bin/python -m eink.kiosk --port 8080`; test hooks
+  `?at=2026-12-03T10:42`, `?data=data/story.toml`, `?wx=none` (see `deploy/README.md`)
+- Browser audit against the real server: `node tests/e2e/audit.js` (needs Chrome;
+  about 4 min); regenerate its dataset with `.venv/bin/python tests/e2e/gen_story.py`
+- Deploy to the Pi: see `deploy/README.md`
 - Legacy panel render: `.venv/bin/python -m eink.main --once --data data/goals.example.toml --at 2026-11-23T10:42 --out design/ui_mockup.png`
 - CAD + interference check (superseded): `.venv/bin/python cad/stand.py`
 - Renders: `blender -b --python cad/render_blender.py`
