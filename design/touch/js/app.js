@@ -2,22 +2,24 @@
    Every screen/state is reachable via query params (the scenario switch):
      ?screen=day|week|month
      &state=auto|morning|in|between|before|after|evening|empty|alldone|night
-     &theme=dim|night          &at=YYYY-MM-DDTHH:MM   (or HH:MM on today)
+     &theme=dim|night          &at=YYYY-MM-DDTHH:MM   (or HH:MM; omit = live wall clock)
      &day=YYYY-MM-DD           (view another day via swipe equivalent)
-     &carried=0|1|many         &habit=… (informational only)
-     &toast=1                  (freeze the undo toast for capture)
+     &carried=0|1|many         &fresh=1 (nothing ticked yet)
+     &toast=1 &tick=1          (freeze the undo toast for capture)
      &wx=none                  (weather unavailable → no dock)
      &modal=daily|weekly      &scroll=1 &edge=titles,overlap &bad=1
-     &month=YYYY-MM            (month view month)
-   Nothing persists; the sample data lives in memory (js/data.js). */
+     &month=YYYY-MM            &pick=0,2 &wrapDone=1 (wrap-up states)
+   Navigation re-renders in place (history.replaceState, no reload), so ticks
+   survive it. Nothing persists across a reload; sample data is js/data.js. */
 
 (function () {
   "use strict";
 
   const D = window.DATA;
   const app = document.getElementById("app");
+  const TODAY = D.TODAY;
 
-  // ---------- query ----------
+  // ---------- query (mutable: go() patches it in place) ----------
   const Q = new URLSearchParams(location.search);
   const q = (k, dflt) => (Q.has(k) ? Q.get(k) : dflt);
 
@@ -28,82 +30,110 @@
   const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const MON = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const dow = (iso) => new Date(iso + "T12:00:00").getDay();
-  const fmtLong = (iso) => { const d = new Date(iso + "T12:00:00"); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
   const fmtShort = (iso) => { const d = new Date(iso + "T12:00:00"); return `${DOW[d.getDay()].slice(0, 3)} ${d.getDate()} ${MON[d.getMonth()].slice(0, 3)}`; };
+  const fmtDur = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
+  const wallMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-  // ---------- resolve "now" ----------
-  const TODAY = D.TODAY;                    // real today, for read-only + marker logic
-  const VIEW = Q.has("day") ? Q.get("day") : D.TODAY;  // day being viewed
-  let nowIso = D.TODAY, nowMin = 10 * 60 + 42;
-  const atRaw = q("at", null);
-  if (atRaw) {
-    if (atRaw.includes("T")) { const [d, t] = atRaw.split("T"); nowIso = d; nowMin = mins(t); }
-    else nowMin = mins(atRaw);
+  // ---------- scenario params (re-read after every go()) ----------
+  let VIEW, nowMin, pinned, screen, theme, state, bad, edges, carriedMode, wxMode, modalMode, monthKey;
+  function readParams() {
+    VIEW = q("day", TODAY);
+    pinned = Q.has("at");                    // a pinned clock never ticks
+    const at = q("at", "");
+    nowMin = at ? mins(at.includes("T") ? at.split("T")[1] : at) : wallMin();
+    screen = q("screen", "day");
+    theme = q("theme", "dim");
+    state = q("state", "auto");
+    bad = Q.has("bad");
+    edges = (q("edge", "") || "").split(",").filter(Boolean);
+    carriedMode = q("carried", "many");
+    wxMode = q("wx", "ok");
+    modalMode = q("modal", "");              // daily | weekly | ""
+    monthKey = q("month", TODAY.slice(0, 7));
+    document.body.classList.toggle("theme-night", theme === "night");
   }
-
-  const screen = q("screen", "day");
-  const theme = q("theme", "dim");
-  const state = q("state", "auto");
-  const bad = Q.has("bad");
-  const scrollX = Q.has("scroll");
-  const edges = (q("edge", "") || "").split(",").filter(Boolean);
-  const carriedMode = q("carried", "many");
-  const wxMode = q("wx", "ok");
-  const modalMode = q("modal", "");        // daily | weekly | ""
-  const monthKey = q("month", nowIso.slice(0, 7));
-
-  document.body.classList.toggle("theme-night", theme === "night");
+  readParams();
 
   // ---------- transient UI state ----------
-  let toast = null;            // { msg, undo(), sticky }
-  let modalTab = modalMode || "daily";
-  let wrapPicks = [];          // goal keys picked for tomorrow
+  let toast = null;            // { msg, undo(), sticky, born }
+  let toastTimer = 0;
+  let wrapPicks = [];          // goal texts picked for tomorrow, in rank order
   let wrapDone = Q.has("wrapDone");
   const droppedCarry = new Set();
 
   // ---------- data views ----------
-  function dayData(iso) {
-    return D.days[iso] || { goals: [], blocks: [] };
-  }
-  function allDone(d) {
-    return d.goals.length > 0 && d.goals.every((g) => g.done);
-  }
-  function habitDoneOn(h, iso) { return h.done.includes(iso); }
+  const dayData = (iso) => D.days[iso] || { goals: [], blocks: [] };
+  const habitDoneOn = (h, iso) => h.done.includes(iso);
   function habitStreak(h, iso) { // run ending at iso (or iso-1 if iso not done)
     let n = 0, cur = habitDoneOn(h, iso) ? iso : addDays(iso, -1);
     while (habitDoneOn(h, cur)) { n++; cur = addDays(cur, -1); }
     return n;
   }
   function carriedFrom(iso) { // goals unticked the day before `iso`
-    const prev = dayData(addDays(iso, -1));
-    let list = prev.goals.filter((g) => !g.done).map((g) => g.text);
+    let list = dayData(addDays(iso, -1)).goals.filter((g) => !g.done).map((g) => g.text);
     if (carriedMode === "0") list = [];
     else if (carriedMode === "1" && list.length > 1) list = list.slice(0, 1);
     return list;
   }
+  function wrapCandidates() { // today's open goals first, then what tomorrow already holds
+    const out = [], seen = new Set();
+    dayData(TODAY).goals.filter((g) => !g.done).forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "carried" }); } });
+    dayData(addDays(TODAY, 1)).goals.forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "planned" }); } });
+    return out;
+  }
+
+  // ---------- scenario data presets (applied once, to the real sample data,
+  //            so goal indexes in the DOM always match the data) ----------
+  (function applyScenario() {
+    const d = D.days[TODAY];
+    if (state === "empty") { d.goals = []; d.blocks = []; }
+    if (Q.has("fresh")) d.goals.forEach((g) => (g.done = false));
+    if (edges.includes("overlap")) d.blocks.splice(3, 0, { s: "14:00", e: "15:30", t: "Offsite sync", f: 0 });
+    if (edges.includes("titles")) {
+      d.goals.unshift({ text: "Write the long-form retrospective of the enclosure print failure and document every clearance change for the reprint", done: false });
+      if (d.blocks[1]) d.blocks[1] = { ...d.blocks[1], t: "Deep work: finish the quarterly planning document and send it round for comments before the freeze" };
+    }
+    if (Q.has("scroll")) {
+      ["Clear inbox to zero", "Label the parts boxes", "Back up photo library", "Renew domain name", "Water the plants"]
+        .forEach((t, i) => d.goals.push({ text: t, done: i < 2 }));
+      d.blocks.push({ s: "18:10", e: "19:00", t: "Late call: supplier", f: 0 }, { s: "19:30", e: "20:30", t: "Side project: renderer spike", f: 1 });
+    }
+    if (state === "alldone") d.goals.forEach((g) => (g.done = true));
+    if (Q.has("tick")) { // tick the first open goal and raise the undo toast
+      const g = d.goals.find((x) => !x.done);
+      if (g) { g.done = true; showToast(`Ticked “${trunc(g.text, 30)}”`, () => { g.done = false; }); }
+    }
+    if (Q.has("pick")) {
+      const c = wrapCandidates();
+      wrapPicks = Q.get("pick").split(",").map((i) => c[Number(i)]).filter(Boolean).map((x) => x.text);
+    }
+  })();
 
   // ---------- derived day state ----------
   function dayState(iso) {
-    if (state !== "auto") return state;
-    const d = dayData(iso);
-    if (d.goals.length === 0 && d.blocks.length === 0) return "empty";
-    const ds = mins(D.DAY_START), de = mins(D.DAY_END);
-    if (iso === TODAY && minsNow() < ds) return "morning";
-    if (iso === TODAY && minsNow() >= de) return "evening";
-    if (iso < TODAY || iso > TODAY) return "day"; // other days never auto-wrap
+    if (state === "night") return "night";
+    if (iso !== TODAY) return "day";                       // other days never wrap or carry
+    if (state === "morning" || state === "evening") return state;
+    if (state !== "auto") return "day";                    // in/between/before/after/alldone/empty
+    if (nowMin < mins(D.DAY_START)) return "morning";
+    if (nowMin >= mins(D.DAY_END)) return "evening";
     return "day";
   }
-  const minsNow = () => nowMin;
 
   function nowVariant(d) { // which Now/Next strip applies
     const blocks = d.blocks;
-    if (!blocks.length) return "none";
-    const cur = blocks.find((b) => mins(b.s) <= minsNow() && minsNow() < mins(b.e));
+    if (!blocks.length) return { kind: "none" };
+    const next = blocks.find((b) => mins(b.s) > nowMin);
+    if (state === "in") return { kind: "in", cur: blocks.find((b) => b.f) || blocks[0] };
+    if (state === "between") return { kind: "between", next };
+    if (state === "before") return { kind: "before", next: blocks[0] };
+    if (state === "after") return { kind: "after" };
+    const cur = blocks.find((b) => mins(b.s) <= nowMin && nowMin < mins(b.e));
     if (cur) return { kind: "in", cur };
-    const next = blocks.find((b) => mins(b.s) > minsNow());
-    const last = blocks[blocks.length - 1];
-    if (minsNow() < mins(blocks[0].s)) return { kind: "before", next };
-    if (minsNow() > mins(last.e)) return { kind: "after" };
+    if (nowMin < mins(blocks[0].s)) return { kind: "before", next };
+    if (!next) return { kind: "after" };
     return { kind: "between", next };
   }
 
@@ -114,6 +144,9 @@
     return t.content.firstElementChild;
   }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // imperial display: data.js stays metric (mirrors eink/weather.py); conversion happens at render
+  const fC = (c) => Math.round(c * 9 / 5 + 32);
+  const mph = (kmh) => Math.round(kmh * 0.621);
 
   // ---------- weather icons (inline SVG, no fonts) ----------
   function icon(name, size = 30) {
@@ -135,31 +168,34 @@
     return `<svg class="w-icon" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.cloud}</svg>`;
   }
 
-  // ---------- navigation (mutates the query = the scenario switch) ----------
+  // ---------- navigation: patch the query in place, no reload, no history entry ----------
   function go(patch) {
-    const u = new URLSearchParams(location.search);
+    const wasView = VIEW, wasScreen = screen;
     for (const [k, v] of Object.entries(patch)) {
-      if (v === null || v === undefined || v === "") u.delete(k);
-      else u.set(k, v);
+      if (v === null || v === undefined || v === "") Q.delete(k);
+      else Q.set(k, v);
     }
-    location.search = u.toString();
+    try { history.replaceState(null, "", "?" + Q.toString()); } catch (e) { /* file:// quirks: the view still updates */ }
+    readParams();
+    const moved = wasView !== VIEW || wasScreen !== screen;
+    if (moved && toast && !toast.sticky) { clearTimeout(toastTimer); toast = null; } // the toast belongs to the screen it was raised on
+    renderAll(moved);
   }
 
   // ---------- top bar ----------
   function topbar(viewIso, active) {
     const marker = [];
-    if (viewIso !== D.TODAY && screen === "day") {
-      const rel = viewIso < D.TODAY ? "YESTERDAY" : viewIso === addDays(D.TODAY, 1) ? "TOMORROW" : null;
-      const label = rel ? rel : viewIso > D.TODAY ? "UPCOMING" : "PAST";
-      const ro = viewIso < D.TODAY ? `<span class="ro">· read-only</span>` : "";
-      marker.push(`<div class="tb-marker">← ${esc(label)} · ${fmtShort(viewIso)} ${ro}</div>`,
+    if (viewIso !== TODAY && screen === "day") {
+      const label = viewIso === addDays(TODAY, -1) ? "YESTERDAY" : viewIso === addDays(TODAY, 1) ? "TOMORROW" : viewIso > TODAY ? "UPCOMING" : "PAST";
+      const note = viewIso < TODAY ? "read-only" : "plan";
+      marker.push(`<div class="tb-marker">${esc(label)} <span class="ro">· ${note}</span></div>`,
         `<button class="btn-today" data-action="today">Today</button>`);
     }
     return h(`
       <header class="topbar">
         <div class="tb-date">
           <div class="dow">${esc(DOW[dow(viewIso)])}</div>
-          <div class="dmy">${viewIso.split("-")[2]} ${MON[Number(viewIso.slice(5, 7)) - 1]} ${viewIso.slice(0, 4)}</div>
+          <div class="dmy">${Number(viewIso.slice(8))} ${MON[Number(viewIso.slice(5, 7)) - 1]} ${viewIso.slice(0, 4)}</div>
         </div>
         ${marker.join("")}
         <div class="tb-spacer"></div>
@@ -168,117 +204,116 @@
           <button data-action="nav" data-v="week" class="${active === "week" ? "on" : ""}">Week</button>
           <button data-action="nav" data-v="month" class="${active === "month" ? "on" : ""}">Month</button>
         </nav>
-        <div class="tb-clock">${hhmm(minsNow())}</div>
+        <div class="tb-clock">${hhmm(nowMin)}</div>
       </header>`);
   }
 
-  // ---------- toast ----------
-  function showToast(msg, undoFn, sticky) {
-    toast = { msg, undo: undoFn, sticky: !!sticky || Q.has("toast") };
-    renderToast();
-    if (!toast.sticky) {
-      const prev = toast;
-      setTimeout(() => { if (toast === prev) { toast = null; const t = document.querySelector(".toast"); if (t) t.remove(); } }, 5000);
-    }
+  // ---------- toast (lives over the date in the top bar: never on a tap target) ----------
+  function showToast(msg, undoFn) {
+    clearTimeout(toastTimer);
+    toast = { msg, undo: undoFn, sticky: Q.has("toast"), born: Date.now() };
+    if (!toast.sticky) toastTimer = setTimeout(() => { toast = null; renderToast(); }, 5000);
   }
   function renderToast() {
     document.querySelectorAll(".toast").forEach((t) => t.remove());
     if (!toast) return;
-    const el = h(`
+    const drain = toast.sticky ? "animation:none;width:60%" : `animation-delay:-${Date.now() - toast.born}ms`;
+    app.append(h(`
       <div class="toast" role="status">
         <span class="t-msg">${esc(toast.msg)}</span>
         <button class="t-undo" data-action="undo">Undo</button>
-        <span class="t-timer"><i style="width:100%"></i></span>
-      </div>`);
-    (app.querySelector(".day-main") || app).appendChild(el);
+        <span class="t-timer"><i style="${drain}"></i></span>
+      </div>`));
   }
 
   // =================================================================
   // DAY SCREEN
   // =================================================================
 
-  function nowStripHTML(v, d) {
+  function nowStrip(v, d) {
     const box = h(`<section class="nowstrip"></section>`);
-    if (state === "morning") {
-      box.append(h(`<div class="now-label">GOOD MORNING</div>`),
-        h(`<div class="now-free">Day starts ${D.DAY_END && D.DAY_START}</div>`));
-      return box;
-    }
-    if (!v || v.kind === "none") {
-      box.append(h(`<div class="now-label">TODAY</div>`), h(`<div class="now-free">No blocks today</div>`));
-      return box;
-    }
-    if (v.kind === "in") {
+    if (v.kind === "none") {
+      box.innerHTML = `<div class="now-label">TODAY</div>
+        <div class="now-free">Nothing planned today</div>
+        <div class="now-next">${d.goals.length ? "No blocks — just the goals below." : "No blocks and no goals. An open day."}</div>`;
+    } else if (v.kind === "in") {
       const cur = v.cur;
       const total = mins(cur.e) - mins(cur.s);
-      const left = mins(cur.e) - minsNow();
-      const pct = Math.round(((minsNow() - mins(cur.s)) / total) * 100);
+      const left = Math.max(0, Math.min(total, mins(cur.e) - nowMin));
+      const pct = Math.round(((total - left) / total) * 100);
       const nxt = d.blocks.find((b) => mins(b.s) >= mins(cur.e));
       box.innerHTML = `
         <div><span class="now-label">NOW</span><span class="now-span">${cur.s}–${cur.e}</span></div>
         <div class="now-title">${esc(cur.t)}</div>
         <div class="now-progress">
           <div class="now-bar"><i style="width:${pct}%"></i></div>
-          <span class="now-left">${left} min left</span>
+          <span class="now-left">${fmtDur(left)} left</span>
         </div>
-        ${nxt ? `<div class="now-next">Then ${nxt.s} <b>${esc(nxt.t)}</b> · next up at ${nxt.s}</div>` : `<div class="now-next">Last block of the day</div>`}
-      `;
-      return box;
-    }
-    if (v.kind === "between" || v.kind === "before") {
+        ${nxt ? `<div class="now-next">Then ${nxt.s} <b>${esc(nxt.t)}</b></div>` : `<div class="now-next">Last block of the day</div>`}`;
+    } else if (v.kind === "between" || v.kind === "before") {
       const nxt = v.next;
-      const freeMins = nxt ? mins(nxt.s) - minsNow() : mins(D.DAY_END) - minsNow();
+      const free = Math.max(0, (nxt ? mins(nxt.s) : mins(D.DAY_END)) - nowMin);
       box.innerHTML = `
         <div class="now-label">FREE SLOT</div>
         <div class="now-free">Free until ${nxt ? nxt.s : D.DAY_END}</div>
-        ${nxt ? `<div class="now-next">Next up at ${nxt.s} — <b>${esc(nxt.t)}</b> · in ${freeMins} min</div>` : ""}
-      `;
-      return box;
+        ${nxt ? `<div class="now-next">Next up — <b>${esc(nxt.t)}</b> · in ${fmtDur(free)}</div>` : ""}`;
+    } else {
+      box.innerHTML = `
+        <div class="now-label">DONE FOR THE DAY</div>
+        <div class="now-free">All blocks done</div>
+        <div class="now-next">Evening wrap-up from ${D.DAY_END}</div>`;
     }
-    // after
-    box.innerHTML = `
-      <div class="now-label">DONE FOR THE DAY</div>
-      <div class="now-free">All blocks done</div>
-      <div class="now-next">Evening wrap-up from 18:00</div>
-    `;
     return box;
   }
 
-  function goalsListHTML(d, viewIso, opts) {
+  // goal rows: tickable on today only; yesterday is history, tomorrow is a plan
+  function goalsList(d, viewIso, carried) {
     const wrap = h(`<div class="goals" role="list"></div>`);
-    const past = viewIso < D.TODAY;
-    if (!d.goals.length) {
-      wrap.append(h(`<div class="empty-note">${viewIso < D.TODAY ? "Nothing was planned." : "Nothing planned — enjoy the open day."}</div>`));
+    if (!d.goals.length && !carried.length) {
+      wrap.append(h(`<div class="empty-note">${viewIso < TODAY ? "Nothing was planned." : "No goals — enjoy the open day."}</div>`));
       return wrap;
     }
+    carried.forEach((text) => wrap.append(h(`
+      <div class="goal locked" role="listitem"><span class="box"></span><span class="g-text">${esc(text)}</span><span class="g-tag">from today</span></div>`)));
     d.goals.forEach((g, i) => {
-      const overdue = !g.done && past === false && g.due && false; // placeholder, not used
-      const b = h(`
-        <button class="goal ${g.done ? "done" : ""}" data-action="goal" data-i="${i}" role="listitem" aria-pressed="${g.done}">
-          <span class="box"></span>
-          <span class="g-text">${esc(g.text)}</span>
-        </button>`);
-      if (past) b.setAttribute("data-locked", "1");
-      wrap.append(b);
+      wrap.append(viewIso === TODAY
+        ? h(`<button class="goal ${g.done ? "done" : ""}" data-action="goal" data-i="${i}" role="listitem" aria-pressed="${g.done}">
+              <span class="box"></span><span class="g-text">${esc(g.text)}</span></button>`)
+        : h(`<div class="goal locked ${g.done ? "done" : ""}" role="listitem"><span class="box"></span><span class="g-text">${esc(g.text)}</span></div>`));
     });
     return wrap;
   }
 
-  function carryHTML(list, viewIso) {
-    const wrap = h(`<div></div>`);
+  function goalsSection(left, d, viewIso, carried) {
+    const n = d.goals.length, done = d.goals.filter((g) => g.done).length;
+    const all = n > 0 && done === n;
+    const meta = viewIso > TODAY ? (n + carried.length ? `${n} planned${carried.length ? ` · ${carried.length} carried` : ""}` : "no goals")
+      : !n ? "no goals" : all && viewIso === TODAY ? `${done} of ${n} done — well earned` : `${done} of ${n} done`;
+    left.append(h(`
+      <div class="section-head">
+        <span class="sh-title">${viewIso === TODAY ? "TODAY" : "GOALS"}</span>
+        <span class="sh-meta ${all ? "alldone" : ""}">${meta}</span>
+      </div>`));
+    const sc = h(`<div class="scroll-y fade-y" data-keep="goals"></div>`);
+    sc.append(goalsList(d, viewIso, carried));
+    left.append(sc);
+  }
+
+  function carrySection(list) {
+    const wrap = h(`<div class="carry-wrap"></div>`);
     if (!list.length) {
       wrap.append(h(`<div class="carry-note">Nothing carried over from yesterday — clean slate.</div>`));
       return wrap;
     }
-    wrap.append(h(`<div class="carry-note">${list.length === 1 ? "1 goal" : `${list.length} goals`} left from yesterday:</div>`));
+    wrap.append(h(`<div class="carry-note">${plural(list.length, "goal")} left from yesterday:</div>`));
     list.forEach((text, i) => {
       if (droppedCarry.has(text)) {
         wrap.append(h(`<div class="goal carry dropped"><span class="box"></span><span class="g-text">${esc(text)}</span>
-          <span class="carry-actions"><button class="chip" data-action="carry-restore" data-i="${i}">Keep?</button></span></div>`));
+          <span class="carry-actions"><button class="chip" data-action="carry-restore" data-i="${i}">Keep</button></span></div>`));
       } else {
         wrap.append(h(`
           <div class="goal carry">
-            <span class="box"></span>
+            <button class="box" data-action="carry-today" data-i="${i}" aria-label="Move to today"></button>
             <span class="g-text">${esc(text)}</span>
             <span class="carry-actions">
               <button class="chip primary" data-action="carry-today" data-i="${i}">Today</button>
@@ -290,285 +325,222 @@
     return wrap;
   }
 
-  function habitsHTML(viewIso) {
+  // habit card: the whole card is the tap target on today (≥56 px tall)
+  function habitsRow(viewIso) {
     const row = h(`<div class="habits"></div>`);
     D.habits.forEach((hab, hi) => {
       const dots = [];
-      for (let i = 6; i >= 1; i--) {
-        const iso = addDays(viewIso, -i);
-        dots.push(`<span class="pd ${habitDoneOn(hab, iso) ? "on" : ""}"></span>`);
-      }
-      const doneToday = habitDoneOn(hab, viewIso);
+      for (let i = 6; i >= 1; i--) dots.push(`<span class="pd ${habitDoneOn(hab, addDays(viewIso, -i)) ? "on" : ""}"></span>`);
+      const done = habitDoneOn(hab, viewIso);
+      dots.push(`<span class="pd now ${done ? "on" : ""}"></span>`);
       const streak = habitStreak(hab, viewIso);
       const isNew = hab.start && viewIso >= hab.start && streak < 7;
       const broke = streak === 0 && hab.done.some((x) => x < viewIso && x > addDays(viewIso, -9));
       const sLabel = isNew ? `<span class="h-streak new">new</span>`
         : broke ? `<span class="h-streak lost">broken</span>`
         : `<span class="h-streak">${streak}<span class="flame">◆</span></span>`;
-      const todayCtl = viewIso === TODAY
-        ? `<button class="dot today ${doneToday ? "on" : ""}" data-action="habit" data-i="${hi}" aria-label="Tick ${esc(hab.name)} for today"><i></i></button>`
-        : `<span class="dot today ${doneToday ? "on" : ""}" style="width:26px;height:26px"><i></i></span>`;
-      const el = h(`
-        <div class="habit">
-          <div class="h-top">
-            <span class="h-name" title="${esc(hab.name)}">${esc(hab.name)}</span>
-            ${sLabel}
-          </div>
-          <div class="h-row">
-            <span class="h-dots">${dots.join("")}</span>
-            ${todayCtl}
-          </div>
-        </div>`);
-      row.append(el);
+      const inner = `<span class="h-name">${esc(hab.name)}</span><span class="h-row"><span class="h-dots">${dots.join("")}</span>${sLabel}</span>`;
+      row.append(viewIso === TODAY
+        ? h(`<button class="habit live ${done ? "on" : ""}" data-action="habit" data-i="${hi}" aria-pressed="${done}" aria-label="${esc(hab.name)}: tick for today">${inner}</button>`)
+        : h(`<div class="habit ${done ? "on" : ""}">${inner}</div>`));
     });
     return row;
   }
 
-  function weatherDock() {
-    if (wxMode === "none") {
-      return h(`<div></div>`);
+  function weatherDock(viewIso) {
+    if (wxMode === "none") return h(`<div class="dock-nodata">Weather unavailable — dock hidden.</div>`);
+    if (viewIso === TODAY) {
+      const w = D.weather.current;
+      return h(`
+        <button class="dock" data-action="wx-open" data-v="daily" aria-label="Open weather details">
+          ${icon(w.icon === "rain" ? "rain" : "cloud", 34)}
+          <span class="w-temp">${fC(w.temp)}°<small>/${fC(w.low)}°</small></span>
+          <span class="w-right">
+            <span class="w-cond">${esc(w.cond)}</span><br>
+            <span class="w-sub">rain ${w.pop}% · ${esc(w.note || "")}</span>
+          </span>
+        </button>`);
     }
-    const w = D.weather.current;
+    const f = D.weather.daily.find((x) => x.date === viewIso); // forecast for the viewed day, never today's conditions
+    if (!f) return null;                                        // past days / beyond the forecast: no dock
     return h(`
-      <button class="dock" data-action="wx-open" aria-label="Open weather details">
-        ${icon(w.icon === "rain" ? "rain" : "cloud", 34)}
-        <span class="w-temp">${w.temp}°<small>/${w.low}°</small></span>
+      <button class="dock" data-action="wx-open" data-v="weekly" aria-label="Open the weekly forecast">
+        ${icon(f.icon, 34)}
+        <span class="w-temp">${fC(f.hi)}°<small>/${fC(f.lo)}°</small></span>
         <span class="w-right">
-          <span class="w-cond">${esc(w.cond)}</span><br>
-          <span class="w-sub">rain ${w.pop}% · ${esc(w.note || "")}</span>
+          <span class="w-cond">${esc(f.cond)}</span><br>
+          <span class="w-sub">rain ${f.pop}% · forecast for ${fmtShort(viewIso)}</span>
         </span>
       </button>`);
   }
 
-  function dayErrors(d) {
-    // decorative overlap / long-title transforms for the edge-case scenarios
-    if (edges.includes("overlap") && d.blocks.length) {
-      d.blocks.splice(3, 0, { s: "14:00", e: "15:30", t: "Offsite sync (overlaps)", f: 0, o: 1 });
+  // overlapping blocks share the width side by side (calendar convention)
+  function layoutBlocks(blocks) {
+    const items = blocks.map((b) => ({ b, s: mins(b.s), e: mins(b.e), col: 0, cols: 1 })).sort((a, b) => a.s - b.s);
+    let group = [], groupEnd = -1;
+    const flush = () => { const n = Math.max(...group.map((i) => i.col)) + 1; group.forEach((i) => (i.cols = n)); group = []; groupEnd = -1; };
+    items.forEach((it) => {
+      if (group.length && it.s >= groupEnd) flush();
+      const used = group.filter((g) => g.e > it.s).map((g) => g.col);
+      let c = 0; while (used.includes(c)) c++;
+      it.col = c; group.push(it); groupEnd = Math.max(groupEnd, it.e);
+    });
+    if (group.length) flush();
+    return items;
+  }
+
+  function timeline(d, viewIso) {
+    const wrap = h(`<div class="timeline-wrap"><div class="tl-scroll fade-y" data-keep="tl"><div class="timeline"></div></div></div>`);
+    const tl = wrap.querySelector(".timeline");
+    if (!d.blocks.length) {
+      tl.append(h(`<div class="empty-note">${viewIso < TODAY ? "No blocks that day." : "No blocks planned."}</div>`));
+      return wrap;
     }
-    if (edges.includes("titles")) {
-      d.goals.unshift({ text: "Write the long-form retrospective of the enclosure print failure and document every clearance change for the reprint", done: false });
-      if (d.blocks[1]) d.blocks[1].t = "Deep work: finish the quarterly planning document and send it round for comments before the freeze";
+    const ppx = 0.92; // px per minute
+    const firstS = Math.min(...d.blocks.map((b) => mins(b.s)), mins("08:00")) - 20;
+    const lastE = Math.max(...d.blocks.map((b) => mins(b.e)), mins("18:00")) + 20;
+    const height = (lastE - firstS) * ppx;
+    tl.style.height = height + "px";
+    for (let hm = Math.ceil(firstS / 60) * 60; hm <= lastE; hm += 60) {
+      tl.append(h(`<div class="tl-hour" style="top:${(hm - firstS) * ppx}px">${hhmm(hm).replace(":00", "")}</div>`));
     }
-    if (scrollX) {
-      const extra = ["Clear inbox to zero", "Label the parts boxes", "Back up photo library", "Renew domain name", "Water the plants"];
-      extra.forEach((t, i) => d.goals.push({ text: t, done: i < 2 }));
-      d.blocks.push({ s: "18:10", e: "19:00", t: "Late call: supplier", f: 0 });
-      d.blocks.push({ s: "19:30", e: "20:30", t: "Side project: renderer spike", f: 1 });
-    }
+    const nowTop = (nowMin - firstS) * ppx;
+    if (viewIso === TODAY && nowTop > 0 && nowTop < height) tl.append(h(`<div class="tl-now" style="top:${nowTop}px"></div>`));
+    layoutBlocks(d.blocks).forEach(({ b, s, e, col, cols }) => {
+      const cur = viewIso === TODAY && s <= nowMin && nowMin < e;
+      const pastB = viewIso < TODAY || (viewIso === TODAY && e <= nowMin);
+      const gap = cols > 1 ? 6 : 0;
+      tl.append(h(`
+        <div class="tl-block ${b.f ? "focus" : ""} ${cur ? "current" : ""} ${pastB ? "past" : ""} ${cols > 1 ? "split" : ""}"
+             style="top:${(s - firstS) * ppx}px;min-height:${Math.max(44, (e - s) * ppx - 8)}px;left:calc(56px + (100% - 74px) * ${col} / ${cols});width:calc((100% - 74px) / ${cols} - ${gap}px)">
+          <span class="b-title">${esc(b.t)}</span>
+          <span class="b-time">${b.s}–${b.e}</span>
+        </div>`));
+    });
+    return wrap;
   }
 
   function renderDay() {
     const viewIso = VIEW;
     const st = dayState(viewIso);
-    const d = dayData(viewIso);
-    const clone = { goals: d.goals.map((g) => ({ ...g })), blocks: d.blocks.map((b) => ({ ...b })) };
-
-    if (bad) { renderError(); return; }
     if (st === "night") { renderNight(); return; }
+    const d = dayData(viewIso);
 
     app.append(topbar(viewIso, "day"));
     const main = h(`<main class="day-main"></main>`);
     const left = h(`<section class="col-left"></section>`);
     const right = h(`<section class="col-right"></section>`);
     main.append(left, right);
-    app.append(main);
+    app.append(main,
+      h(`<div class="swipe-hint l">← ${viewIso === addDays(TODAY, 1) ? "TODAY" : viewIso === TODAY ? "YESTERDAY" : "EARLIER"}</div>`),
+      h(`<div class="swipe-hint r">${viewIso === addDays(TODAY, -1) ? "TODAY" : viewIso === TODAY ? "TOMORROW" : "LATER"} →</div>`));
 
-    const layer = h(`<div class="drag-layer" style="display:contents"></div>`);
-    main.replaceWith(layer); layer.append(main);
+    if (st === "evening") { renderWrap(left, right, d); renderModal(); return; }
 
-    if (st === "evening") { main.remove(); renderWrap(layer, viewIso, clone); return; }
-
-    // --- morning: carry section replaces the now strip ---
-    if (st === "morning") {
-      left.append(h(`<div style="height:6px"></div>`));
-      const carryHead = h(`<div class="section-head" style="border-top:none;padding-top:2px"><span class="sh-title">CARRY-OVER</span><span class="sh-meta">${carriedFrom(viewIso).length ? "from yesterday" : "none"}</span></div>`);
-      left.append(carryHead, carryHTML(carriedFrom(viewIso), viewIso));
-    } else if (viewIso !== TODAY) {
-      // other-day strip: summary instead of a live now/next
-      const doneN = clone.goals.filter((g) => g.done).length;
+    let carried = [];
+    if (st === "morning") { // carry section replaces the now strip
+      const list = carriedFrom(viewIso);
+      left.append(h(`<div class="section-head first"><span class="sh-title">CARRY-OVER</span><span class="sh-meta">${list.length ? "from yesterday" : "none"}</span></div>`),
+        carrySection(list));
+    } else if (viewIso !== TODAY) { // other day: a summary, not a live now/next
+      const doneN = d.goals.filter((g) => g.done).length;
       const box = h(`<section class="nowstrip"></section>`);
       if (viewIso < TODAY) {
         box.innerHTML = `<div class="now-label">THAT DAY</div>
-          <div class="now-free">${clone.goals.length ? `${doneN} of ${clone.goals.length} done` : "Nothing was planned"}</div>
-          <div class="now-next">${clone.blocks.length} blocks · read-only</div>`;
+          <div class="now-free">${d.goals.length ? `${doneN} of ${d.goals.length} done` : "Nothing was planned"}</div>
+          <div class="now-next">${plural(d.blocks.length, "block")} · read-only</div>`;
       } else {
+        if (viewIso === addDays(TODAY, 1)) carried = dayData(TODAY).goals.filter((g) => !g.done).map((g) => g.text);
         box.innerHTML = `<div class="now-label">PLAN</div>
-          <div class="now-free">${clone.blocks.length} blocks planned</div>
-          <div class="now-next">${clone.goals.length} goals waiting · ${carriedFrom(addDays(viewIso,1)).length} carried from today</div>`;
+          <div class="now-free">${d.blocks.length ? `${plural(d.blocks.length, "block")} planned` : "Nothing planned yet"}</div>
+          <div class="now-next">${plural(d.goals.length, "goal")} waiting${carried.length ? ` · ${carried.length} still open today would carry over` : ""}</div>`;
       }
       left.append(box);
     } else {
-      let v = nowVariant(clone);
-      if (state === "in") v = { kind: "in", cur: clone.blocks.find((b) => b.f) || clone.blocks[0] };
-      if (state === "between") v = { kind: "between", next: clone.blocks.find((b) => mins(b.s) > minsNow()) };
-      if (state === "before") v = { kind: "before", next: clone.blocks[0] };
-      if (state === "after") v = { kind: "after" };
-      left.append(nowStripHTML(v, clone));
+      left.append(nowStrip(nowVariant(d), d));
     }
 
-    // goals
-    dayErrors(clone);
-    const doneN = clone.goals.filter((g) => g.done).length;
-    const allDoneNow = clone.goals.length > 0 && doneN === clone.goals.length;
-    if (st === "alldone") { clone.goals.forEach((g) => (g.done = true)); }
-    const doneN2 = clone.goals.filter((g) => g.done).length;
-    left.append(h(`
-      <div class="section-head">
-        <span class="sh-title">${viewIso === TODAY ? "TODAY" : "GOALS"}</span>
-        <span class="sh-meta ${doneN2 === clone.goals.length && clone.goals.length ? "alldone" : ""}">${clone.goals.length ? `${doneN2} of ${clone.goals.length} done` : "no goals"}</span>
-      </div>`));
-    const sc = h(`<div class="scroll-y"></div>`);
-    sc.append(goalsListHTML(clone, viewIso, st));
-    left.append(sc);
+    goalsSection(left, d, viewIso, carried);
+    left.append(habitsRow(viewIso));
 
-    if (st === "alldone") {
-      left.append(h(`<div class="empty-note" style="padding-top:2px">Everything done — well earned.</div>`));
-    }
+    right.append(timeline(d, viewIso));
+    const dock = weatherDock(viewIso);
+    if (dock) right.append(dock);
 
-    // habits
-    left.append(habitsHTML(viewIso));
-
-    // timeline
-    const tlwrap = h(`<div class="timeline-wrap"><div class="tl-scroll"><div class="timeline"></div></div></div>`);
-    right.append(tlwrap);
-    const tl = layer.querySelector(".timeline") || tlwrap.querySelector(".timeline");
-    const ppx = 0.92; // px per minute
-    const firstS = Math.min(...clone.blocks.map((b) => mins(b.s)), mins("08:00")) - 20;
-    const lastE = Math.max(...clone.blocks.map((b) => mins(b.e)), mins("18:00")) + 20;
-    if (clone.blocks.length) {
-      const height = (lastE - firstS) * ppx;
-      tl.style.height = height + "px";
-      for (let hm = Math.ceil(firstS / 60) * 60; hm <= lastE; hm += 60) {
-        const lab = h(`<div class="tl-hour" style="top:${(hm - firstS) * ppx}px">${hhmm(hm).replace(":00", "")}</div>`);
-        tl.append(lab);
-      }
-      const nowTop = (minsNow() - firstS) * ppx;
-      if (viewIso === D.TODAY && nowTop > 0 && nowTop < height) {
-        tl.append(h(`<div style="position:absolute;left:52px;right:6px;top:${nowTop}px;border-top:2px solid var(--accent);opacity:.7"></div>`));
-      }
-      clone.blocks.forEach((b) => {
-        const top = (mins(b.s) - firstS) * ppx;
-        const hgt = Math.max(44, (mins(b.e) - mins(b.s)) * ppx - 8);
-        const cur = viewIso === D.TODAY && mins(b.s) <= minsNow() && minsNow() < mins(b.e);
-        const pastB = viewIso < D.TODAY || mins(b.e) <= minsNow();
-        tl.append(h(`
-          <div class="tl-block ${b.f ? "focus" : ""} ${cur ? "current" : ""} ${pastB ? "past" : ""} ${b.o ? "overlap2" : ""}"
-               style="position:absolute;top:${top}px;min-height:${hgt}px;left:${b.o ? 26 : 0}px;right:0">
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.t)}</span>
-            <span class="b-time">${b.s}–${b.e}</span>
-          </div>`));
-      });
-    } else {
-      tl.append(h(`<div class="empty-note">No blocks today.</div>`));
-    }
-
-    // weather dock
-    right.append(weatherDock());
-    if (wxMode === "none") right.append(h(`<div class="dock-nodata">Weather unavailable — dock hidden.</div>`));
-
-    renderToast();
     renderModal();
-    wireSwipe(layer, viewIso);
   }
 
-  // ---------- evening wrap-up ----------
-  function renderWrap(layer, viewIso, d) {
-    const doneN = d.goals.filter((g) => g.done).length;
-    const total = d.goals.length;
-    const kept = D.habits.filter((hab) => habitDoneOn(hab, viewIso)).length;
-    const risk = D.habits.length - kept;
-    const carry = carriedFrom(addDays(viewIso, 1)); // tomorrow's carry = today's unticked
-    const tomorrow = dayData(addDays(viewIso, 1)).goals.map((g) => g.text);
-    const candidates = [];
-    const seen = {};
-    d.goals.filter((g) => !g.done).forEach((g) => { if (!seen[g.text]) { seen[g.text] = 1; candidates.push({ text: g.text, tag: "carried" }); } });
-    tomorrow.forEach((t) => { if (!seen[t]) { seen[t] = 1; candidates.push({ text: t, tag: "planned tomorrow" }); } });
-
-    const wrap = h(`<section class="wrap"></section>`);
-    const head = h(`<div></div>`);
-    head.innerHTML = `
-      <div class="wrap-title">Wrap up ${fmtShort(viewIso).split(" ").slice(1).join(" ")}</div>
-      <div class="wrap-sub">The day is done. Here's how it went — then pick tomorrow's top 3.</div>
+  // ---------- evening wrap-up: today stays tickable on the left, tomorrow's picks on the right ----------
+  function renderWrap(left, right, d) {
+    const doneN = d.goals.filter((g) => g.done).length, total = d.goals.length;
+    const kept = D.habits.filter((hab) => habitDoneOn(hab, TODAY)).length;
+    const open = D.habits.length - kept;
+    left.classList.add("wrap-left");
+    left.append(h(`<div class="wrap-title">Wrap up ${Number(TODAY.slice(8))} ${MON[Number(TODAY.slice(5, 7)) - 1]}</div>`), h(`
       <div class="wrap-stats">
-        <div class="wstat"><div class="ws-big ${total && doneN === total ? "good" : total && doneN < total / 2 ? "bad" : ""}">${doneN}/${total}</div><div class="ws-label">goals done</div></div>
-        <div class="wstat"><div class="ws-big ${kept ? "good" : ""}">${kept} kept</div><div class="ws-label">habit streaks</div></div>
-        <div class="wstat"><div class="ws-big ${risk ? "bad" : "good"}">${risk} open</div><div class="ws-label">still possible tonight</div></div>
-      </div>
-      <div class="wrap-pick-head">TOMORROW'S TOP 3 — TAP TO PICK, TAP AGAIN TO UNPICK</div>
-    `;
-    while (head.firstChild) wrap.append(head.firstChild);
-    const list = h(`<div class="wrap-list"></div>`);
-    if (!candidates.length) list.append(h(`<div class="empty-note">Nothing carried, nothing planned — tomorrow is blank.</div>`));
-    candidates.forEach((c, i) => {
-      const idx = wrapPicks.indexOf(i);
+        <div class="wstat"><span class="ws-big ${total && doneN === total ? "good" : total && doneN < total / 2 ? "bad" : ""}">${doneN}/${total}</span><span class="ws-label">goals<br>done</span></div>
+        <div class="wstat"><span class="ws-big ${kept ? "good" : ""}">${kept}</span><span class="ws-label">habits<br>kept</span></div>
+        <div class="wstat"><span class="ws-big ${open ? "bad" : "good"}">${open}</span><span class="ws-label">still open<br>tonight</span></div>
+      </div>`));
+    goalsSection(left, d, TODAY, []);
+    left.append(habitsRow(TODAY));
+
+    const cands = wrapCandidates();
+    wrapPicks = wrapPicks.filter((t) => cands.some((c) => c.text === t)); // a goal ticked after picking drops out
+    const box = h(`<div class="wrap-right"></div>`);
+    right.append(box);
+    if (wrapDone) {
+      box.classList.add("wrap-confirmed");
+      box.innerHTML = `
+        <div class="wc-big">Tomorrow is set.<small>${wrapPicks.length ? `Top ${wrapPicks.length} locked in — the` : "The"} board leads with ${wrapPicks.length === 1 ? "it" : "them"} at ${D.DAY_START}.</small></div>
+        <div class="wc-list">${wrapPicks.map((t, i) => `<div class="wc-item"><span class="n">${i + 1}</span><span>${esc(t)}</span></div>`).join("")}</div>
+        <div><button class="chip" data-action="wrap-again">Revise</button></div>`;
+      return;
+    }
+    box.append(h(`<div class="section-head first"><span class="sh-title">TOMORROW'S TOP 3</span><span class="sh-meta">${wrapPicks.length ? `${wrapPicks.length} of 3 picked` : "tap to pick"}</span></div>`));
+    const list = h(`<div class="wrap-list fade-y" data-keep="picks"></div>`);
+    if (!cands.length) list.append(h(`<div class="empty-note">Nothing carried, nothing planned — tomorrow is blank.</div>`));
+    cands.forEach((c, i) => {
+      const rank = wrapPicks.indexOf(c.text);
       list.append(h(`
-        <button class="pick ${idx >= 0 ? "picked" : ""}" data-action="pick" data-i="${i}">
-          <span class="p-rank">${idx >= 0 ? idx + 1 : "＋"}</span>
-          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.text)}</span>
+        <button class="pick ${rank >= 0 ? "picked" : ""}" data-action="pick" data-i="${i}" aria-pressed="${rank >= 0}">
+          <span class="p-rank">${rank >= 0 ? rank + 1 : "＋"}</span>
+          <span class="p-text">${esc(c.text)}</span>
           <span class="p-tag">${c.tag}</span>
         </button>`));
     });
-    wrap.append(list);
-    if (wrapDone) { wrap.innerHTML = ""; renderWrapInto(wrap); }
-    else {
-      const cbs = h(`
-        <div class="wrap-foot">
-          <button class="btn-primary" data-action="wrap-confirm" ${wrapPicks.length ? "" : "disabled"}>Confirm tomorrow</button>
-          <span class="wrap-hint">${wrapPicks.length ? `${wrapPicks.length} of 3 picked` : "pick up to 3"}</span>
-        </div>`);
-      wrap.append(cbs);
-    }
-    layer.append(wrap);
-
-    renderToast();
-    wireSwipe(layer, viewIso, true);
+    box.append(list, h(`
+      <div class="wrap-foot">
+        <button class="btn-primary" data-action="wrap-confirm" ${wrapPicks.length ? "" : "disabled"}>Confirm tomorrow</button>
+        <span class="wrap-hint">${wrapPicks.length === 3 ? "tap a pick to swap it out" : "pick up to 3"}</span>
+      </div>`));
   }
 
-  function renderWrapInto(wrap) {
-    const picks = wrapPicks.map((i) => wrapCandidatesCache[i]).filter(Boolean);
-    wrap.classList.add("wrap-confirmed");
-    wrap.innerHTML = `
-      <div class="wc-big">Tomorrow is set.<small>Top 3 locked in — the board leads with them at ${D.DAY_START}.</small></div>
-      <div class="wc-list">
-        ${picks.map((t, i) => `<div class="wc-item"><span class="n">${i + 1}</span><span>${esc(t)}</span></div>`).join("")}
-      </div>
-      <div><button class="btn-primary" data-action="wrap-again" style="background:none;border:1px solid var(--line);color:var(--ink-mid)">Revise</button></div>
-    `;
-  }
-  let wrapCandidatesCache = [];
-
-  // capture candidate texts when rendering the picker
-  const _origRenderWrap = renderWrap;
-
-  // ---------- all done / empty handled inline; night reduced: ----------
+  // ---------- night reduced screen ----------
   function renderNight() {
     const main = h(`<main class="day-main" style="grid-template-columns:1fr"></main>`);
     const c = h(`<section class="night-min"></section>`);
-    const d = dayData(D.TODAY);
-    const nxt = d.blocks.find((b) => mins(b.s) > minsNow());
-    const tomorrowFirst = dayData(addDays(D.TODAY, 1)).blocks[0];
-    const next = nxt || tomorrowFirst;
-    const when = nxt ? "today" : "tomorrow";
+    const nxt = dayData(TODAY).blocks.find((b) => mins(b.s) > nowMin);
+    const next = nxt || dayData(addDays(TODAY, 1)).blocks[0];
     c.innerHTML = `
-      <div class="nm-clock">${hhmm(minsNow())}</div>
-      <div class="nm-date">${DOW[dow(D.TODAY)]} ${Number(D.TODAY.slice(8))} ${MON[Number(D.TODAY.slice(5, 7)) - 1]}</div>
-      ${next ? `<div class="nm-next">Next · <span class="nm-when">${next.s}</span> <b>${esc(next.t)}</b> (${when})</div>` : `<div class="nm-next">Nothing scheduled</div>`}
-      <div style="margin-top:34px"><button class="chip" data-action="wake">Full screen</button></div>
-    `;
+      <div class="nm-clock">${hhmm(nowMin)}</div>
+      <div class="nm-date">${DOW[dow(TODAY)]} ${Number(TODAY.slice(8))} ${MON[Number(TODAY.slice(5, 7)) - 1]}</div>
+      ${next ? `<div class="nm-next">Next · <span class="nm-when">${next.s}</span> <b>${esc(next.t)}</b> (${nxt ? "today" : "tomorrow"})</div>` : `<div class="nm-next">Nothing scheduled</div>`}
+      <div class="nm-wake"><button class="chip" data-action="wake">Full screen</button></div>`;
     main.append(c);
     app.append(main);
   }
 
   // ---------- error ----------
   function renderError() {
-    app.append(topbar(D.TODAY, "day"));
+    app.append(topbar(TODAY, "day"));
     app.append(h(`
       <main class="err-wrap">
         <div class="err-card">
           <h1>Can't read the goals file</h1>
           <p><code>data/goals.toml</code> could not be parsed — it will be retried every minute.</p>
           <p>Fix the file on the Pi and the board recovers by itself; nothing to restart.</p>
-          <p style="margin-top:14px"><code>TOMLDecodeError: expected '=' after key "day_strt" (line 3)</code></p>
+          <p class="err-detail"><code>TOMLDecodeError: expected '=' after key "day_strt" (line 3)</code></p>
         </div>
       </main>`));
   }
@@ -577,29 +549,28 @@
   // WEEK
   // =================================================================
   function renderWeek() {
-    app.append(topbar(D.TODAY, "week"));
-    // monday..sunday of the week containing today
-    const t = new Date(D.TODAY + "T12:00:00");
+    app.append(topbar(TODAY, "week"));
+    const t = new Date(TODAY + "T12:00:00");
     const monday = new Date(t); monday.setDate(t.getDate() - ((t.getDay() + 6) % 7));
     const grid = h(`<main class="week"></main>`);
     for (let i = 0; i < 7; i++) {
       const d = new Date(monday); d.setDate(monday.getDate() + i);
       const iso = d.toISOString().slice(0, 10);
       const data = dayData(iso);
-      const isToday = iso === D.TODAY;
-      const isPast = iso < D.TODAY;
       const done = data.goals.filter((g) => g.done).length;
+      const when = iso === TODAY ? "today" : iso < TODAY ? "past" : "future";
+      const goals = !data.goals.length ? "–" : when === "future" ? `${data.goals.length}<small> planned</small>` : `${done}<span class="sep">/</span>${data.goals.length}`;
       const col = h(`
-        <button class="wk-col ${isToday ? "today" : ""} ${isPast ? "past" : ""}" data-action="open-day" data-iso="${iso}">
+        <button class="wk-col ${when}" data-action="open-day" data-iso="${iso}">
           <span class="wk-head"><span class="wk-dow">${DOW[d.getDay()].slice(0, 3).toUpperCase()}</span><br><span class="wk-dom">${d.getDate()}</span></span>
           <span class="wk-bars"></span>
           <span class="wk-stats">
-            <span class="wk-goals ${data.goals.length && done === data.goals.length ? "alldone" : ""}">${data.goals.length ? done + '<span class="sep">/</span>' + data.goals.length : "–"}</span>
-            <span class="wk-hdots">${D.habits.map((hb) => `<i class="${habitDoneOn(hb, iso) ? "on" : ""}"></i>`).join("")}</span>
+            <span class="wk-goals ${when !== "future" && data.goals.length && done === data.goals.length ? "alldone" : ""}">${goals}</span>
+            <span class="wk-hdots">${when === "future" ? "" : D.habits.map((hb) => `<i class="${habitDoneOn(hb, iso) ? "on" : ""}"></i>`).join("")}</span>
           </span>
         </button>`);
       const bars = col.querySelector(".wk-bars");
-      const lo = 7 * 60, hi = 21 * 60, span = hi - lo;
+      const lo = 7 * 60, span = 14 * 60;
       data.blocks.forEach((b) => {
         const top = ((mins(b.s) - lo) / span) * 100;
         const hgt = Math.max(2.5, ((mins(b.e) - mins(b.s)) / span) * 100);
@@ -607,7 +578,15 @@
       });
       grid.append(col);
     }
-    app.append(grid);
+    app.append(grid, h(`
+      <div class="legend">
+        <span><i class="lg-bar focus"></i>focus block</span>
+        <span><i class="lg-bar"></i>other block</span>
+        <span><b>2/4</b> goals done</span>
+        <span><i class="lg-dot on"></i>habit kept</span>
+        <span><i class="lg-dot"></i>habit missed</span>
+        <span class="lg-end">tap a day to open it</span>
+      </div>`));
   }
 
   // =================================================================
@@ -618,7 +597,7 @@
     const daysIn = new Date(y, m + 1, 0).getDate();
     for (let dd = 1; dd <= daysIn; dd++) {
       const iso = `${y}-${String(m + 1).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-      if (iso > D.LAST) break;
+      if (iso > TODAY) break;
       const d = dayData(iso);
       if (d.goals.length) {
         const dn = d.goals.filter((g) => g.done).length;
@@ -635,15 +614,15 @@
     const daysIn = new Date(y, m, 0).getDate();
     const lead = (first.getDay() + 6) % 7; // monday-first
     const st = monthStats(y, m - 1);
+    const isThis = monthKey === TODAY.slice(0, 7);
 
-    app.append(topbar(D.TODAY, "month"));
+    app.append(topbar(TODAY, "month"));
     const wrap = h(`<main class="month"></main>`);
     wrap.append(h(`
       <div class="month-head">
         <span class="month-name">${MON[m - 1]} ${y}</span>
-        <span class="month-stats">${st.total ? `<b>${st.pct}%</b> done · ${st.done}/${st.total} goals` : "no goals yet"} · best streak <b>${st.best} days</b>
-          ${m - 1 === 11 ? `· <button class="chip" style="min-width:0;height:40px;padding:0 14px" data-action="month-prev">see November</button>` : `· <button class="chip" style="min-width:0;height:40px;padding:0 14px" data-action="month-this">back to December</button>`}
-        </span>
+        <span class="month-stats">${st.total ? `<b>${st.pct}%</b> done · ${st.done}/${st.total} goals` : "no goals yet"} · best run <b>${plural(st.best, "day")}</b></span>
+        <button class="chip month-nav" data-action="${isThis ? "month-prev" : "month-this"}">${isThis ? "← November" : "December →"}</button>
       </div>`));
     const grid = h(`<div class="month-grid"></div>`);
     ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].forEach((d) => grid.append(h(`<div class="mh-dow">${d}</div>`)));
@@ -651,22 +630,24 @@
     for (let dd = 1; dd <= daysIn; dd++) {
       const iso = `${y}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
       const d = dayData(iso);
-      const known = iso <= D.LAST;
-      const future = iso > D.TODAY;
-      let pct = null, badge = false;
-      if (d.goals.length && !future) {
-        pct = Math.round((d.goals.filter((g) => g.done).length / d.goals.length) * 100);
-        badge = pct === 100;
-      }
-      const shade = pct === null ? "transparent" : `color-mix(in srgb, var(--accent) ${Math.round(6 + pct * 0.5)}%, var(--bg-raised))`;
+      const known = iso >= D.FIRST && iso <= D.LAST;
+      const future = iso > TODAY;
+      let pct = null;
+      if (d.goals.length && !future) pct = Math.round((d.goals.filter((g) => g.done).length / d.goals.length) * 100);
       const cell = h(`
-        <button class="m-day ${iso === D.TODAY ? "today" : ""} ${future ? "future" : ""}" data-action="open-day" data-iso="${iso}" ${known ? "" : "disabled"}>
-          <span>${dd}</span>${pct !== null ? `<span class="m-pct">${pct}%</span>` : ""}${badge ? `<span class="m-badge"></span>` : ""}
+        <button class="m-day ${iso === TODAY ? "today" : ""} ${future ? "future" : ""}" data-action="open-day" data-iso="${iso}" ${known ? "" : "disabled"}>
+          <span>${dd}</span>${pct !== null ? `<span class="m-pct">${pct}%</span>` : ""}${pct === 100 ? `<span class="m-badge"></span>` : ""}
         </button>`);
-      cell.style.background = shade;
+      if (pct !== null) cell.style.background = `color-mix(in srgb, var(--accent) ${Math.round(Math.min(40, 6 + pct * 0.34))}%, var(--bg-raised))`;
       grid.append(cell);
     }
-    wrap.append(grid);
+    wrap.append(grid, h(`
+      <div class="legend">
+        <span><i class="lg-heat lo"></i><i class="lg-heat mid"></i><i class="lg-heat hi"></i>share of goals done</span>
+        <span><i class="lg-dot on"></i>every goal done</span>
+        <span><i class="lg-cell"></i>upcoming</span>
+        <span class="lg-end">tap a day to open it</span>
+      </div>`));
     app.append(wrap);
   }
 
@@ -679,27 +660,27 @@
       <div class="modal-veil" data-action="veil">
         <div class="modal" role="dialog" aria-label="Weather">
           <div class="modal-head">
-            <span class="modal-title">WEATHER · ${D.TODAY}</span>
-            <button class="mtab ${modalTab === "daily" ? "on" : ""}" data-action="mtab" data-v="daily">Daily</button>
-            <button class="mtab ${modalTab === "weekly" ? "on" : ""}" data-action="mtab" data-v="weekly">Weekly</button>
+            <span class="modal-title">WEATHER · ${fmtShort(TODAY).toUpperCase()}</span>
+            <button class="mtab ${modalMode === "daily" ? "on" : ""}" data-action="mtab" data-v="daily">Daily</button>
+            <button class="mtab ${modalMode === "weekly" ? "on" : ""}" data-action="mtab" data-v="weekly">Weekly</button>
             <button class="btn-close" data-action="wx-close" aria-label="Close">✕</button>
           </div>
-          <div class="modal-body"></div>
+          <div class="modal-body fade-y" data-keep="modal-${modalMode}"></div>
         </div>
       </div>`);
     const body = veil.querySelector(".modal-body");
-    if (modalTab === "daily") {
+    if (modalMode === "daily") {
       body.append(h(`<div class="wx-legend">hour · temperature · rain chance · wind</div>`));
-      const tmax = Math.max(...D.weather.hours.map((x) => x.temp));
       D.weather.hours.forEach((hr) => {
-        const w = 4 + (hr.temp / 14) * 96;
+        const w = Math.max(2, 4 + (hr.temp / 14) * 96); // clamp: sub-zero mornings would go negative
+        const nowRow = Number(hr.h.slice(0, 2)) === Math.floor(nowMin / 60);
         body.append(h(`
-          <div class="wx-hour">
+          <div class="wx-hour ${nowRow ? "now" : ""}">
             <span class="wx-h-time">${hr.h}</span>
-            <span class="wx-h-temp">${hr.temp}°</span>
+            <span class="wx-h-temp">${fC(hr.temp)}°</span>
             <span class="wx-h-bar"><i style="width:${w}%"></i></span>
             <span class="wx-h-rain ${hr.precip > 50 ? "rainy" : ""}">${hr.precip}%</span>
-            <span class="wx-h-wind">${hr.wind} km/h</span>
+            <span class="wx-h-wind">${mph(hr.wind)} mph</span>
           </div>`));
       });
     } else {
@@ -707,11 +688,11 @@
       D.weather.daily.forEach((d, i) => {
         const day = new Date(d.date + "T12:00:00");
         body.append(h(`
-          <div class="wx-day">
+          <div class="wx-day ${d.date === VIEW && VIEW !== TODAY ? "now" : ""}">
             <span class="wx-d-name">${i === 0 ? "Today" : DOW[day.getDay()]}<small>${day.getDate()} ${MON[day.getMonth()].slice(0, 3)}</small></span>
             ${icon(d.icon, 26)}
             <span class="wx-d-cond">${esc(d.cond)}</span>
-            <span class="wx-d-range"><span class="hi">${d.hi}°</span> <span class="lo">/${d.lo}°</span></span>
+            <span class="wx-d-range"><span class="hi">${fC(d.hi)}°</span> <span class="lo">/${fC(d.lo)}°</span></span>
             <span class="wx-d-pop ${d.pop > 50 ? "rainy" : ""}">${d.pop}%</span>
           </div>`));
       });
@@ -720,40 +701,48 @@
   }
 
   // =================================================================
-  // swipe (day navigation)
+  // swipe (day navigation) — one set of listeners for the page's lifetime.
+  // CSS gives the page `touch-action: pan-y`, so a horizontal drag anywhere
+  // reaches these handlers instead of the browser (no pointercancel, no
+  // history-back gesture); a vertical drag on a list scrolls it and cancels us.
   // =================================================================
-  function wireSwipe(layer, viewIso, noNav) {
-    if (noNav) { /* wrap-up: no day swipe */ }
-    let sx = 0, sy = 0, dx = 0, active = false, fired = false;
-    const hintL = h(`<div class="swipe-hint l">← YESTERDAY</div>`);
-    const hintR = h(`<div class="swipe-hint r">TOMORROW →</div>`);
-    app.append(hintL, hintR);
-    layer.addEventListener("pointerdown", (e) => {
-      if (e.target.closest(".modal, .seg, .toast, .chip, .wrap-foot")) return;
-      active = true; fired = false; sx = e.clientX; sy = e.clientY; dx = 0;
-      layer.classList.add("live");
-    });
-    window.addEventListener("pointermove", (e) => {
-      if (!active) return;
-      dx = e.clientX - sx;
-      const dy = e.clientY - sy;
-      if (!fired && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
-        hintL.classList.toggle("show", dx > 0 && viewIso > addDays(D.TODAY, -1));
-        hintR.classList.toggle("show", dx < 0 && viewIso < addDays(D.TODAY, 1) || dx < 0);
-      }
-    });
-    window.addEventListener("pointerup", () => {
-      if (!active) return;
-      active = false;
-      layer.classList.remove("live");
-      hintL.classList.remove("show"); hintR.classList.remove("show");
-      if (Math.abs(dx) > 90 && Math.abs(dx) > 60) {
-        if (dx < 0) go({ day: addDays(viewIso, 1) });
-        else go({ day: addDays(viewIso, -1) });
-      }
-      dx = 0;
-    });
-  }
+  let sw = null, suppressClick = false;
+  const swipeable = () => screen === "day" && !modalMode && !bad && dayState(VIEW) !== "night";
+  const hints = (dx) => {
+    const l = app.querySelector(".swipe-hint.l"), r = app.querySelector(".swipe-hint.r");
+    if (l) l.classList.toggle("show", dx > 24 && VIEW > D.FIRST);
+    if (r) r.classList.toggle("show", dx < -24 && VIEW < D.LAST);
+  };
+  app.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary || !swipeable() || e.target.closest(".toast")) return;
+    sw = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    sw.dx = e.clientX - sw.x; sw.dy = e.clientY - sw.y;
+    hints(Math.abs(sw.dx) > Math.abs(sw.dy) ? sw.dx : 0);
+  });
+  const swipeEnd = (e, cancelled) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const { dx, dy } = sw;
+    sw = null; hints(0);
+    if (cancelled || Math.abs(dx) < 90 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 350); // the release must not also tick what it landed on
+    const to = dx < 0 ? (VIEW < D.LAST ? addDays(VIEW, 1) : null) : (VIEW > D.FIRST ? addDays(VIEW, -1) : null); // stay inside the sampled range
+    if (to) go({ day: to === TODAY ? null : to });
+  };
+  // A sideways touch drag must not leave a fling behind: Chromium swallows the
+  // next tap to "stop" it, even though touch-action already blocks the pan.
+  let ts = null;
+  app.addEventListener("touchstart", (e) => { ts = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+  app.addEventListener("touchmove", (e) => {
+    if (!ts || !e.cancelable) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - ts.x) > Math.abs(t.clientY - ts.y)) e.preventDefault();
+  }, { passive: false });
+  window.addEventListener("pointerup", (e) => swipeEnd(e, false));
+  window.addEventListener("pointercancel", (e) => swipeEnd(e, true));
+  app.addEventListener("click", (e) => { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
 
   // =================================================================
   // actions (event delegation)
@@ -761,115 +750,104 @@
   app.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
-    const act = btn.dataset.action;
+    const act = btn.dataset.action, i = Number(btn.dataset.i);
 
-    if (act === "goal") {
-      const iso = VIEW;
-      if (iso < D.TODAY) return; // past is read-only
-      const d = dayData(iso);
-      const g = d.goals[Number(btn.dataset.i)];
+    if (act === "goal") { // today only (other days render locked rows); works after 18:00 too
+      const g = dayData(TODAY).goals[i];
       g.done = !g.done;
-      if (g.done) showToast(`Ticked “${trunc(g.text, 34)}”`, () => { g.done = false; renderAll(); });
-      renderAll();
-      return;
-    }
-    if (act === "undo") { if (toast) { toast.undo(); toast = null; } return; }
-    if (act === "habit") {
-      if (VIEW < D.TODAY) return;
-      const hab = D.habits[Number(btn.dataset.i)];
-      if (habitDoneOn(hab, D.TODAY)) hab.done = hab.done.filter((x) => x !== D.TODAY);
-      else { hab.done.push(D.TODAY); hab.done.sort(); showToast(`Habit ticked — streak ${habitStreak(hab, D.TODAY)}◆`, () => { hab.done = hab.done.filter((x) => x !== D.TODAY); renderAll(); }); }
-      renderAll();
-      return;
-    }
-    if (act === "carry-today") {
-      const text = carriedFrom(D.TODAY)[Number(btn.dataset.i)];
-      const prev = dayData(addDays(D.TODAY, -1));
-      const g = prev.goals.find((x) => x.text === text);
-      if (g) { g.done = true; } // it's handled now — move visually
-      dayData(D.TODAY).goals.push({ text, done: false });
-      showToast("Moved to today", () => { const gg = dayData(D.TODAY).goals.pop(); if (g) g.done = false; renderAll(); });
-      renderAll(); return;
-    }
-    if (act === "carry-drop") {
-      const text = carriedFrom(D.TODAY)[Number(btn.dataset.i)];
-      droppedCarry.add(text);
-      renderAll(); return;
-    }
-    if (act === "carry-restore") { const t = carriedFrom(D.TODAY)[Number(btn.dataset.i)]; droppedCarry.delete(t); renderAll(); return; }
-    if (act === "nav") { go({ screen: btn.dataset.v, state: null }); return; }
-    if (act === "today") { go({ day: null }); return; }
-    if (act === "open-day") { go({ screen: "day", day: btn.dataset.iso }); return; }
-    if (act === "wx-open") { go({ modal: "daily" }); return; }
-    if (act === "wx-close") { go({ modal: null }); return; }
-    if (act === "veil") { if (e.target === btn) go({ modal: null }); return; }
-    if (act === "mtab") { modalTab = btn.dataset.v; renderAll(); return; }
-    if (act === "pick") {
-      const i = Number(btn.dataset.i);
-      const at = wrapPicks.indexOf(i);
+      showToast(`${g.done ? "Ticked" : "Unticked"} “${trunc(g.text, 30)}”`, () => { g.done = !g.done; });
+    } else if (act === "undo") {
+      if (!toast) return;
+      const t = toast;
+      clearTimeout(toastTimer); toast = null;
+      t.undo();
+    } else if (act === "habit") {
+      const hab = D.habits[i];
+      const was = hab.done.slice();
+      if (habitDoneOn(hab, TODAY)) {
+        hab.done = hab.done.filter((x) => x !== TODAY);
+        showToast(`Unticked “${hab.name}”`, () => { hab.done = was; });
+      } else {
+        hab.done = hab.done.concat(TODAY).sort();
+        showToast(`“${hab.name}” ticked — streak ${habitStreak(hab, TODAY)}`, () => { hab.done = was; });
+      }
+    } else if (act === "carry-today") {
+      const text = carriedFrom(TODAY)[i];
+      const g = dayData(addDays(TODAY, -1)).goals.find((x) => x.text === text);
+      if (g) g.done = true; // handled now — it leaves the carry list
+      dayData(TODAY).goals.unshift({ text, done: false }); // top of Today: findable at a glance
+      showToast(`“${trunc(text, 26)}” moved to Today`, () => {
+        const arr = dayData(TODAY).goals, k = arr.findIndex((x) => x.text === text); // by text, never pop()
+        if (k >= 0) arr.splice(k, 1);
+        if (g) g.done = false;
+      });
+    } else if (act === "carry-drop") droppedCarry.add(carriedFrom(TODAY)[i]);
+    else if (act === "carry-restore") droppedCarry.delete(carriedFrom(TODAY)[i]);
+    else if (act === "pick") {
+      const text = wrapCandidates()[i].text, at = wrapPicks.indexOf(text);
       if (at >= 0) wrapPicks.splice(at, 1);
-      else if (wrapPicks.length < 3) wrapPicks.push(i);
-      renderAll(); return;
-    }
-    if (act === "wrap-confirm") { wrapDone = true; renderAll(); return; }
-    if (act === "wrap-again") { wrapDone = false; renderAll(); return; }
-    if (act === "month-prev") { go({ month: "2026-11" }); return; }
-    if (act === "month-this") { go({ month: D.TODAY.slice(0, 7) }); return; }
-    if (act === "wake") { go({ state: null }); return; }
+      else if (wrapPicks.length < 3) wrapPicks.push(text);
+    } else if (act === "wrap-confirm") wrapDone = true;
+    else if (act === "wrap-again") wrapDone = false;
+    else if (act === "nav") return go({ screen: btn.dataset.v === "day" ? null : btn.dataset.v, state: null, modal: null });
+    else if (act === "today") return go({ day: null });
+    else if (act === "open-day") return go({ screen: null, day: btn.dataset.iso === TODAY ? null : btn.dataset.iso });
+    else if (act === "wx-open" || act === "mtab") return go({ modal: btn.dataset.v });
+    else if (act === "wx-close") return go({ modal: null });
+    else if (act === "veil") { if (e.target === btn) go({ modal: null }); return; }
+    else if (act === "month-prev") return go({ month: "2026-11" });
+    else if (act === "month-this") return go({ month: null });
+    else if (act === "wake") return go({ state: null });
+    else return;
+    renderAll();
   });
 
-  const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-
-  // ---------- scenario presets (for contact-sheet captures) ----------
-  if (Q.has("tick")) { // tick the first unticked goal and raise the undo toast
-    const g = dayData(D.TODAY).goals.find((x) => !x.done);
-    if (g) { g.done = true; showToast(`Ticked “${trunc(g.text, 34)}”`, () => { g.done = false; }); }
+  // =================================================================
+  // render
+  // =================================================================
+  // edge fades only where there is more to scroll (a fade on a list that fits just clips it)
+  function fade(el) {
+    if (!el.classList || !el.classList.contains("fade-y")) return;
+    el.style.setProperty("--ft", el.scrollTop > 2 ? "16px" : "0px");
+    el.style.setProperty("--fb", el.scrollTop + el.clientHeight < el.scrollHeight - 2 ? "18px" : "0px");
   }
-  if (Q.has("pick")) { wrapPicks = Q.get("pick").split(",").map(Number); }
+  app.addEventListener("scroll", (e) => fade(e.target), true);
 
-  // ---------- boot ----------
-  function renderAll() {
+  function centreTimeline() { // the timeline opens centred on now, not at the top of the morning
+    const sc = app.querySelector(".tl-scroll");
+    const mark = app.querySelector(".tl-block.current") || app.querySelector(".tl-now");
+    if (sc && mark) sc.scrollTop = mark.offsetTop - (sc.clientHeight - mark.clientHeight) / 2;
+  }
+
+  function renderAll(reset) {
+    const keep = {};
+    if (!reset) app.querySelectorAll("[data-keep]").forEach((el) => { keep[el.dataset.keep] = el.scrollTop; });
     app.innerHTML = "";
-    toast = Q.has("toast") ? toast : toast; // keep across re-render if sticky
-    if (bad) { renderError(); return; }
-    if (screen === "week") { renderWeek(); if (toast) renderToast(); return; }
-    if (screen === "month") { renderMonth(); return; }
-    renderDay();
-    // wrap picker needs the candidate cache
+    if (bad) renderError();
+    else if (screen === "week") renderWeek();
+    else if (screen === "month") renderMonth();
+    else renderDay();
+    renderToast();
+    app.querySelectorAll("[data-keep]").forEach((el) => {
+      if (el.dataset.keep in keep) el.scrollTop = keep[el.dataset.keep];
+      else if (el.dataset.keep === "tl") centreTimeline();
+    });
+    app.querySelectorAll(".fade-y").forEach(fade);
   }
 
-  // capture wrap candidates for the confirmed panel
-  const _wrap = renderWrap;
-  renderWrap = function (layer, viewIso, d) { 
-    wrapCandidatesCache = [];
-    const seen = {};
-    d.goals.filter((g) => !g.done).forEach((g) => { if (!seen[g.text]) { seen[g.text] = 1; wrapCandidatesCache.push(g.text); } });
-    dayData(addDays(viewIso, 1)).goals.forEach((g) => { if (!seen[g.text]) { seen[g.text] = 1; wrapCandidatesCache.push(g.text); } });
-    _wrap(layer, viewIso, d);
-  };
-
-  renderAll();
+  renderAll(true);
 
   // scenario: start scrolled (contact-sheet evidence of the scrolled state)
-  if (scrollX || edges.length) {
-    requestAnimationFrame(() => {
-      if (scrollX) {
-        const s = app.querySelector(".scroll-y");
-        if (s) s.scrollTop = 74;
-      }
-      if (edges.includes("overlap")) {
-        const t = app.querySelector(".tl-scroll");
-        if (t) t.scrollTop = 210; // bring the overlapped blocks into view
-      }
-    });
+  if (Q.has("scroll")) {
+    const s = app.querySelector(".scroll-y");
+    if (s) { s.scrollTop = 74; fade(s); }
   }
 
-  // live clock only when the time isn't pinned by the scenario
-  if (!Q.has("at")) {
-    setInterval(() => {
-      const now = new Date();
-      const c = app.querySelector(".tb-clock");
-      if (c) c.textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    }, 30000);
-  }
+  // live clock: the Now strip, progress bar, now-line and clock follow the wall
+  // clock minute by minute — unless the scenario pinned the time with at=
+  setInterval(() => {
+    if (pinned || sw) return;
+    const m = wallMin();
+    if (m !== nowMin) { nowMin = m; renderAll(); }
+  }, 5000);
 })();

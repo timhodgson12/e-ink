@@ -7,7 +7,7 @@ const path = require("path");
 
 const OUT = process.argv[2] || "/tmp/shots";
 fs.mkdirSync(OUT, { recursive: true });
-const BASE = "file:///home/tim/projects/e-ink/design/touch/index.html";
+const BASE = "file://" + path.join(__dirname, "index.html");
 
 // name → query  (every screen, state, variant from the brief)
 const SHOTS = {
@@ -17,7 +17,7 @@ const SHOTS = {
   "day-before":    "at=2026-12-03T08:05",
   "day-after":     "at=2026-12-03T17:45",
   // 2. check-off states
-  "day-unchecked":  "at=2026-12-03T09:40",                        // nothing ticked yet? (today has 2 done; use morning-ish)
+  "day-unchecked":  "at=2026-12-03T09:40&fresh=1",
   "day-toast":      "at=2026-12-03T10:42&toast=1&tick=1",
   "day-alldone":    "state=alldone&at=2026-12-03T16:20",
   // 3. carry-over
@@ -49,6 +49,7 @@ const SHOTS = {
   "night-min":      "theme=night&state=night&at=2026-12-03T21:30",
   // 11. edge cases
   "empty-day":      "day=2026-12-06&at=2026-12-03T10:42",
+  "empty-today":    "state=empty&at=2026-12-03T10:42",
   "scroll-goals":   "at=2026-12-03T14:10&scroll=1",
   "edge-overlap":   "at=2026-12-03T14:10&edge=overlap",
   "edge-titles":    "at=2026-12-03T10:42&edge=titles",
@@ -58,7 +59,7 @@ const SHOTS = {
 // scripted interactions (tick + toast) need the page to run its own boot;
 // handled via extra query params consumed in app.js
 for (const [name, qs] of Object.entries(SHOTS)) {
-  const url = `${BASE}?${qs}`;
+  const url = `${BASE}?${qs}${/(^|&)at=/.test(qs) ? "" : "&at=2026-12-03T10:42"}`; // pin the clock: captures must be reproducible
     execFileSync("google-chrome", [
       "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
       "--window-size=1024,600", `--screenshot=${path.join(OUT, name + ".png")}`,

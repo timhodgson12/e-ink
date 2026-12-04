@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Contact sheet: every mockup scenario at 1024x600, labelled.
-Reads the PNGs produced by capture.js (same names) and writes contact_sheet.png."""
+Reads the PNGs produced by capture.js (same names) and writes contact_sheet.png.
+Usage: python3 contact_sheet.py [shotsDir]"""
+import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-SRC = Path("/tmp/shots")
-OUT = Path("/home/tim/projects/e-ink/design/touch/contact_sheet.png")
+SRC = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots")
+OUT = Path(__file__).resolve().parent / "contact_sheet.png"
 
 ORDER = [
     ("day-in", "Day · in a block (10:42)"),
@@ -33,7 +35,8 @@ ORDER = [
     ("night-week", "Night theme · week"),
     ("night-modal", "Night theme · weather modal"),
     ("night-min", "Night reduced screen"),
-    ("empty-day", "Empty day"),
+    ("empty-day", "Empty day (upcoming)"),
+    ("empty-today", "Empty today"),
     ("scroll-goals", "Scrolled list (9 goals)"),
     ("edge-overlap", "Edge · overlapping blocks"),
     ("edge-titles", "Edge · long titles"),
