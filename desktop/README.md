@@ -31,9 +31,11 @@ password is ever asked for), Google Chrome or Chromium. Python stdlib only.
 
 Copies the launcher to `~/.local/bin/goalboard-mirror` and writes
 `~/.local/share/applications/goalboard-mirror.desktop` ("Goalboard") and
-`~/.local/share/icons/hicolor/scalable/apps/goalboard-mirror.svg`. The copy means
-the menu entry does not depend on this checkout; re-run after changing the
-launcher. Uninstall: delete those three files.
+`~/.local/share/icons/hicolor/scalable/apps/goalboard-mirror.svg`, plus a trusted
+copy of the entry on the desktop (`~/Desktop/goalboard-mirror.desktop`). The entry
+names the icon by its full path, so it does not depend on the icon-theme cache.
+The copy means the menu entry does not depend on this checkout; re-run after
+changing the launcher. Uninstall: delete those four files.
 
 ## How the page differs from the panel
 
@@ -56,6 +58,9 @@ glass (each screen wakes on its own). To override from the desktop only, pass th
 existing page switches: `--query theme=dim` (day colours at night) or
 `--query state=day` (never the reduced screen; also skips the morning/evening
 screens).
+
+A window that is open during a deploy reloads itself: `/api/board` carries a
+`ui` stamp of the `eink/webui/` files, and the page reloads when it changes.
 
 The web UI is served by the Pi, so `desk=1` needs the Pi's `eink/webui/` to be at
 least this version (see `deploy/README.md`).

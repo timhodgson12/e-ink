@@ -344,3 +344,15 @@ def test_forecast_reads_cache_only_and_never_serves_another_day(tmp_path, monkey
     assert wx.forecast(datetime(2026, 12, 4, 8, 0)) is None  # yesterday's hours
     with pytest.raises(AssertionError):
         wx.refresh()  # stale cache: refresh is what goes to the network
+
+
+def test_board_carries_ui_stamp_that_follows_webui_files(server, tmp_path, monkeypatch):
+    base, _ = server
+    ui = tmp_path / "ui"
+    (ui / "js").mkdir(parents=True)
+    (ui / "js" / "app.js").write_text("a")
+    monkeypatch.setattr(kiosk, "WEBUI", ui)
+    first = get(base, "/api/board?at=2026-12-03T10:42")["ui"]
+    assert first == get(base, "/api/board?at=2026-12-03T10:42")["ui"]
+    (ui / "js" / "new.js").write_text("b")  # a deploy that adds or touches a file
+    assert get(base, "/api/board?at=2026-12-03T10:42")["ui"] != first

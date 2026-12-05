@@ -83,6 +83,14 @@ def build_board(qs: dict) -> dict:
     return out
 
 
+def ui_stamp() -> str:
+    """Changes whenever a file of the web UI changes. The page reloads itself
+    when the stamp in /api/board is not the one it loaded with, so a window open
+    across a deploy (the desktop mirror above all) picks up the new UI."""
+    files = [f for f in WEBUI.rglob("*") if f.is_file()]
+    return f"{len(files)}-{max((f.stat().st_mtime_ns for f in files), default=0)}"
+
+
 def _weather_loop() -> None:
     """Keeps data/weather.json fresh off the request path, so a slow or absent
     network can never hold up a page load."""
@@ -117,9 +125,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/board":
             qs = {k: v[0] for k, v in parse_qs(url.query).items()}
             try:
-                payload = json.dumps(build_board(qs)).encode()
+                payload = json.dumps({**build_board(qs), "ui": ui_stamp()}).encode()
             except Exception as e:  # pragma: no cover - defensive
-                payload = json.dumps({"error": f"{type(e).__name__}: {e}"}).encode()
+                payload = json.dumps({"error": f"{type(e).__name__}: {e}", "ui": ui_stamp()}).encode()
             return self._send(payload, "application/json", no_cache=True)
         return self._send(b"not found", "text/plain", 404)
 

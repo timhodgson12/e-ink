@@ -35,6 +35,7 @@
   let pending = 0;           // server writes in flight; the minute refresh waits for them
   let writes = 0;            // writes ever started: a board fetched across one is stale
   let lastBoard = "";        // desk=1: re-render only when the board text changed
+  const uiLoaded = D.ui;      // web UI files the page started with (see ui_stamp in kiosk.py)
 
   // ---------- query (mutable: go() patches it in place) ----------
   const Q = new URLSearchParams(location.search);
@@ -993,6 +994,8 @@
         const t = await r.text();
         const j = JSON.parse(t);
         if (w !== writes) throw new Error("stale"); // ticked meanwhile: next pass
+        // the UI was deployed while this page was open: load the new code
+        if (uiLoaded && j.ui && j.ui !== uiLoaded) { location.reload(); return; }
         if (desk && !minuteChanged && t === lastBoard) return;
         lastBoard = t;
         // a goals.toml that stopped parsing is shown, not hidden behind the
