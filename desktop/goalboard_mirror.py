@@ -17,6 +17,7 @@ meanwhile. Stdlib only.
 import argparse
 import fcntl
 import os
+import signal
 import shutil
 import socket
 import subprocess
@@ -173,14 +174,23 @@ def main() -> int:
 
     box, stop = {"ssh": ssh}, threading.Event()
     threading.Thread(target=keep_tunnel, args=(args, port, box, stop), daemon=True).start()
+    def ended(signum, _frame):  # kill / logout: close the window and the tunnel too
+        raise SystemExit(128 + signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, ended)
+    win = None
     try:
         # the lock must not leak into Chrome's helpers, which can outlive the window
-        rc = subprocess.run(chrome, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            close_fds=True).returncode
+        win = subprocess.Popen(chrome, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               close_fds=True)
+        rc = win.wait()
     except KeyboardInterrupt:
         rc = 130
+    except SystemExit as e:
+        rc = e.code
     finally:
         stop.set()
+        close_tunnel(win)  # same terminate-then-kill as the ssh tunnel
         close_tunnel(box["ssh"])
     return rc
 
