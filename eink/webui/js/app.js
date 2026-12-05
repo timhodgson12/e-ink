@@ -88,6 +88,7 @@
   let toast = null;            // { msg, undo?, sticky, born }
   let toastTimer = 0;
   let woke = false;            // Full screen tapped: stay up until the night window passes
+  let goalFilter = "all";    // goals list tab: all | todo | done (not saved: every load starts on All)
   let wrapPicks = [];          // goal texts picked for tomorrow, in rank order
   const droppedCarry = () => (D.carry && D.carry.dropped) || [];
 
@@ -336,9 +337,15 @@
       wrap.append(h(`<div class="empty-note">${viewIso < TODAY ? "Nothing was planned." : "No goals — enjoy the open day."}</div>`));
       return wrap;
     }
-    carried.forEach((text) => wrap.append(h(`
+    const show = (done) => goalFilter === "all" || (goalFilter === "done") === done;
+    if (!(carried.length && show(false)) && !d.goals.some((g) => show(g.done))) {
+      wrap.append(h(`<div class="empty-note">${goalFilter === "done" ? "Nothing ticked yet." : "Nothing left to do."}</div>`));
+      return wrap;
+    }
+    if (show(false)) carried.forEach((text) => wrap.append(h(`
       <div class="goal locked" role="listitem"><span class="box"></span><span class="g-text">${esc(text)}</span><span class="g-tag">from today</span></div>`)));
-    d.goals.forEach((g, i) => {
+    d.goals.forEach((g, i) => { // i stays the index into the data, filtered or not
+      if (!show(g.done)) return;
       wrap.append(viewIso === TODAY
         ? h(`<button class="goal ${g.done ? "done" : ""}" data-action="goal" data-i="${i}" role="listitem" aria-pressed="${g.done}">
               <span class="box"></span><span class="g-text">${esc(g.text)}</span></button>`)
@@ -352,10 +359,16 @@
     const all = n > 0 && done === n;
     const meta = viewIso > TODAY ? (n + carried.length ? `${n} planned${carried.length ? ` · ${carried.length} carried` : ""}` : "no goals")
       : !n ? "no goals" : all && viewIso === TODAY ? `${done} of ${n} done — well earned` : `${done} of ${n} done`;
+    // a day that can hold ticks gets the All / To do / Done tabs (their counts
+    // replace the "2 of 4 done" line); a future or empty day keeps the plain line
+    const tab = (v, label, k) => `<button class="gtab ${goalFilter === v ? "on" : ""}" data-action="gfilter" data-v="${v}" role="tab" aria-selected="${goalFilter === v}"><span>${label} <b>${k}</b></span></button>`;
+    const tabs = n && viewIso <= TODAY;
+    if (!tabs) goalFilter = "all";
     left.append(h(`
-      <div class="section-head">
+      <div class="section-head ${tabs ? "tabbed" : ""}">
         <span class="sh-title">${viewIso === TODAY ? "TODAY" : "GOALS"}</span>
-        <span class="sh-meta ${all ? "alldone" : ""}">${meta}</span>
+        ${tabs ? `<span class="gtabs ${all ? "alldone" : ""}" role="tablist" aria-label="Show goals">${tab("all", "All", n)}${tab("todo", "To do", n - done)}${tab("done", "Done", done)}</span>`
+               : `<span class="sh-meta ${all ? "alldone" : ""}">${meta}</span>`}
       </div>`));
     const sc = h(`<div class="scroll-y fade-y" data-keep="goals"></div>`);
     sc.append(goalsList(d, viewIso, carried));
@@ -830,7 +843,9 @@
     if (!btn) return;
     const act = btn.dataset.action, i = Number(btn.dataset.i);
 
-    if (act === "goal") { // today only (other days render locked rows); works after 18:00 too
+    if (act === "gfilter") {
+      goalFilter = btn.dataset.v;
+    } else if (act === "goal") { // today only (other days render locked rows); works after 18:00 too
       const g = dayData(TODAY).goals[i];
       if (!g) return;
       const done = !g.done;
