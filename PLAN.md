@@ -33,12 +33,15 @@ already on the desk and driving the Pi at 1024×600 over HDMI (labwc, autologin)
 - [x] Server-side screen verified on the panel output via `grim` over SSH (2026-12-03):
       pre-day state renders correctly; error screen shown + auto-recovered while
       `goals.toml` was mid-edit, as designed
-- [ ] Camera-verified: every screen on the physical panel (blocked: needs power-cycle, §0b note;
-      compositor output already verified via `grim`, 2026-12-03)
+- [ ] Screen-verified via `grim` capture: every screen on the physical panel (blocked: needs
+      power-cycle, §0b note; compositor output already verified via `grim`, 2026-12-03). The
+      camera is no longer available — `grim` over SSH (see `deploy/README.md`) is the way to
+      check what the panel shows
 - [x] 30 min soak (2026-12-03 05:39→06:52): both units up, 100 MiB free at end vs 94 at start;
       chromium bounced twice in the first minutes (recovered by `Restart=always`, no journal kept)
       then stable 73 min
-- [?] Tim: one power-cycle so the boot path (autologin → units → kiosk) can be verified by camera
+- [?] Tim: one power-cycle so the boot path (autologin → units → kiosk) can be verified by
+      `grim` screenshot
 
 ## 0c. Touch kiosk (2026-12-03): the approved mockups become the app
 
@@ -153,8 +156,8 @@ it sits in its own cradle beside the Pi.
       On the `nacho-iot` SSID
 - [x] Tailscale-only access: `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 kiosk@goalboard`
       (100.115.244.87; passwordless sudo; ufw denies all inbound except on `tailscale0`, so no LAN SSH)
-- [?] Camera pointed at the screen and readable from this machine
-      (USB webcam on the PC → `/dev/video*`, or Pi camera → capture over SSH)
+- [x] No camera on the display any more (the Gizmo camera is gone): the screen is checked by
+      capturing the compositor output with `grim` over SSH — `deploy/README.md` § Check it
 - [?] Printer + filament choice (prusa-print skill → CORE One). Matte dark PETG/PLA suggested.
 
 ## 3. Decisions (Tim)
@@ -226,12 +229,12 @@ Assembly order (everything after step 2 is done from the back; the foot comes of
    the inserts are pulled toward the boss tips. To service, undo the four screws and pull the foot off.
 
 ### D. Integration — **e-ink items superseded by §1a; kiosk items in §0b**
-- [x] ~~systemd service + timer on the Pi~~ → user units `eink-kiosk{,-chromium}`, boot-to-dashboard < 60 s (pending camera check, §0b)
+- [x] ~~systemd service + timer on the Pi~~ → user units `eink-kiosk{,-chromium}`, boot-to-dashboard < 60 s (pending `grim` check, §0b)
 - [ ] Assemble the LCD into a stand/enclosure (future; §C knowledge carries over)
 
 ### E. Polish
 - [ ] Goal check-off input path
-- [ ] Night mode / quiet hours, low-contrast-safe layout tweaks from camera review
+- [ ] Night mode / quiet hours, low-contrast-safe layout tweaks from screen-capture review
 
 ## Commands
 - Tests: `.venv/bin/python -m pytest -q` (regenerate goldens with `UPDATE_GOLDEN=1`)

@@ -192,8 +192,9 @@ structural items above; whether the night screen keeps its date and
   the 14 main scenarios were loaded in the kiosk and measured there: viewport
   exactly 1024×600, nothing clipped or overflowing, all 4 goals and all 5
   wrap-up candidates visible, no undersized target. `grim` screenshots of day,
-  tomorrow, week, overlap and the live wrap-up match the desktop captures; the
-  Gizmo camera confirms the physical panel shows the new build. The same swipe
+  tomorrow, week, overlap and the live wrap-up match the desktop captures; those `grim`
+  captures are also how the physical panel is checked now — the camera that used to point
+  at it is gone. The same swipe
   and tap sequence was replayed through the Pi's Chromium with emulated touch
   events and passed.
 - **Not verified:** a real finger on the glass. Emulated touch exercises the
