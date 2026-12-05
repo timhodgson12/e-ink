@@ -57,3 +57,10 @@ Query switches on `http://127.0.0.1:8080/`, listed at the top of
 picks another plan (only `.toml` files inside `data/`), `state=`, `screen=week|month`,
 `theme=night`, `wx=none`, `bad=1`. `tests/e2e/panel_sweep.sh` walks them on the panel
 through a temporary unit drop-in and removes it afterwards.
+
+## Desktop mirror
+
+`desktop/` puts the same board in a window on the Linux desktop through an SSH
+port-forward; the Pi stays the only server and data store. See `desktop/README.md`.
+Its `?desk=1` page switch lives in `eink/webui/`, so it reaches the Pi with the
+normal code deploy above (static files: no restart needed).

@@ -83,6 +83,19 @@ button {
   touch-action: pan-y;
 }
 
+/* desktop mirror (?desk=1): a mouse needs its pointer back; app.js scales the
+   1024x600 page to the window. The panel never sets the flag. */
+html.desk { margin: 0 auto; }            /* centred when the window is wider */
+html.desk body { cursor: default; }
+html.desk button, html.desk [data-action] { cursor: pointer; }
+/* a mouse needs no 56 px rows: the desktop window fits more goals in the list */
+html.desk .nowstrip { padding: 2px 28px 6px 0; }
+html.desk .now-title { font-size: 32px; margin-bottom: 6px; }
+html.desk .now-free { font-size: 28px; }
+html.desk .goals .goal { min-height: 40px; gap: 13px; padding: 3px 2px; font-size: 18px; line-height: 1.2; }
+html.desk .goals .goal .box { width: 24px; height: 24px; border-radius: 6px; }
+html.desk .goals .goal.done .box::after { left: 6px; top: 2px; width: 7px; height: 13px; border-width: 0 2.5px 2.5px 0; }
+
 /* ---------- shared top bar ---------- */
 
 .topbar {
@@ -173,7 +186,7 @@ button {
 
 /* ---------- now / next strip ---------- */
 
-.nowstrip { flex: none; padding: 6px 28px 14px 0; }
+.nowstrip { flex: none; padding: 6px 28px 8px 0; }
 .now-label {
   font-size: 13px;
   font-weight: 700;
@@ -219,6 +232,29 @@ button {
 .section-head .sh-title { font-size: 13px; font-weight: 700; letter-spacing: .14em; color: var(--ink-dim); }
 .section-head .sh-meta { margin-left: auto; font-size: 15px; color: var(--ink-mid); font-variant-numeric: tabular-nums; }
 .section-head .sh-meta.alldone { color: var(--done); }
+/* All / To do / Done: filters the list below; the counts are the day's score.
+   The button is a 56 px target that overhangs the 36 px pill it draws. */
+.section-head.tabbed { align-items: center; padding: 0 28px 2px 0; }
+.gtabs { margin-left: auto; display: flex; }
+.gtab { height: 56px; margin: -10px 0; padding: 0 3px; display: flex; align-items: center; }
+.gtab span {
+  height: 36px;
+  min-width: 58px;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  color: var(--ink-mid);
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+.gtab b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.gtab.on span { background: var(--bg-raised); border-color: var(--accent); color: var(--ink); }
+.gtab:active span { background: var(--bg-raised); }
+.gtabs.alldone .gtab:last-child b { color: var(--done); }
 
 .scroll-y {
   flex: 1;
