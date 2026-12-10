@@ -29,6 +29,7 @@ goals = [
   { text = "Yesterday goal", done = false },
   { text = "Yesterday done", done = true },
 ]
+blocks = [ { start = "09:00", end = "09:45", title = "Old block" } ]
 
 [days.2026-12-03]
 goals = [ { text = "Alpha" }, { text = "Beta", done = true } ]
@@ -356,3 +357,56 @@ def test_board_carries_ui_stamp_that_follows_webui_files(server, tmp_path, monke
     assert first == get(base, "/api/board?at=2026-12-03T10:42")["ui"]
     (ui / "js" / "new.js").write_text("b")  # a deploy that adds or touches a file
     assert get(base, "/api/board?at=2026-12-03T10:42")["ui"] != first
+
+
+# ---------- reset: roll open goals + past blocks onto today ----------
+
+
+def test_reset_moves_open_goals_and_blocks(board):
+    board.board(NOW)  # serve once: past-day snapshots exist, as in real use
+    assert board.reset(NOW) == {"goals": 1, "blocks": 1, "days": 1}
+    day = board.board(NOW)["days"]["2026-12-03"]
+    assert [g["text"] for g in day["goals"]] == ["Yesterday goal", "Alpha", "Beta"]
+    assert day["goals"][0]["added"] is True and day["goals"][0]["from"] == "2026-12-02"
+    assert [(b["t"], b.get("added")) for b in day["blocks"]] == \
+        [("Block", None), ("Old block", True)]
+    # done goals and the past itself are never touched
+    past = board.board(NOW)["days"]["2026-12-02"]
+    assert {g["text"]: g["done"] for g in past["goals"]} == \
+        {"Yesterday goal": False, "Yesterday done": True}
+    assert [b["t"] for b in past["blocks"]] == ["Old block"]
+
+
+def test_reset_skips_done_dropped_and_already_present(board):
+    board.carry("drop", "Yesterday goal", NOW)  # dropped from carry: stays dropped
+    assert board.reset(NOW) == {"goals": 0, "blocks": 1, "days": 1}
+    day = board.board(NOW)["days"]["2026-12-03"]
+    assert [g["text"] for g in day["goals"]] == ["Alpha", "Beta"]  # no dupes, no drops
+
+
+def test_reset_undo_takes_back_exactly_the_reset(board):
+    board.carry("move", "Yesterday goal", NOW)  # a hand move, not part of the reset
+    assert board.reset(NOW) == {"goals": 0, "blocks": 1, "days": 1}
+    board.set_goal("2026-12-03", "Alpha", True, NOW)  # a tick after the reset
+    board.reset_undo(NOW)
+    day = board.board(NOW)["days"]["2026-12-03"]
+    assert [g["text"] for g in day["goals"]] == ["Yesterday goal", "Alpha", "Beta"]
+    assert day["goals"][0]["from"] == "2026-12-02"      # the carry-move survives
+    assert {g["text"]: g["done"] for g in day["goals"]}["Alpha"] is True
+    assert [b["t"] for b in day["blocks"]] == ["Block"]
+    with pytest.raises(ValueError):
+        board.reset_undo(NOW)  # nothing left to undo
+
+
+def test_reset_endpoint_run_undo_and_bad_action(server):
+    base, tmp = server
+    assert post(base, "/api/reset", {"action": "run"}) == \
+        (200, {"goals": 1, "blocks": 1, "days": 1})  # counts back for the toast
+    b = get(base, "/api/board?at=2026-12-03T10:42")
+    assert [g["text"] for g in b["days"]["2026-12-03"]["goals"]] == \
+        ["Yesterday goal", "Alpha", "Beta"]
+    assert post(base, "/api/reset", {"action": "undo"}) == (200, {"ok": True})
+    b = get(base, "/api/board?at=2026-12-03T10:42")
+    assert [g["text"] for g in b["days"]["2026-12-03"]["goals"]] == ["Alpha", "Beta"]
+    assert [bl["t"] for bl in b["days"]["2026-12-03"]["blocks"]] == ["Block"]
+    assert post(base, "/api/reset", {"action": "sideways"})[0] == 400

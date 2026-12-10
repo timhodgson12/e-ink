@@ -166,8 +166,11 @@ class Board:
             goals = sorted(goals, key=lambda g: (-1 if g["text"] in picks else 0,
                                                  picks.index(g["text"]) if g["text"] in picks else 0))
 
+        blocks = [dict(b) for b in source["blocks"]]
+        for b in sday.get("added_blocks", []):  # rolled forward by Reset
+            blocks.append(dict(b, added=True))
         return {"goals": goals,
-                "blocks": [dict(b) for b in source["blocks"]],
+                "blocks": blocks,
                 "picks": (wrap or {}).get("picks", []),
                 "confirmed": bool(wrap and wrap.get("confirmed"))}
 
@@ -326,6 +329,61 @@ class Board:
                     drops.remove(text)
             else:
                 raise ValueError(f"unknown carry action {action!r}")
+            self.store.save()
+
+    def reset(self, now: datetime) -> dict:
+        """Roll every still-open goal and every block from days before today
+        onto today (the Reset button). Done goals stay in their day's history;
+        goals dropped from today's carry list stay dropped; anything already on
+        today is not duplicated. The past is never modified — the state file
+        only gains `added` / `added_blocks` entries on today. Returns what
+        moved, and remembers it so one undo can take it all back."""
+        today = now.date().isoformat()
+        raw, err = self._load_plan()
+        if err:
+            raise ValueError("goals file unreadable")
+        with self.store.lock:
+            st = self.store.load()
+            seen = {g["text"] for g in self.day(raw, st, today, today)["goals"]}
+            drops = set(st["carry"].get(today, {}).get("dropped", []))
+            goals: list[dict] = []
+            blocks: list[dict] = []
+            swept = 0
+            for iso in sorted(set(raw.get("days", {})) | set(st["days"])):
+                if iso >= today:
+                    continue
+                swept += 1
+                d = self.day(raw, st, iso, today)  # snapshots unseen past days
+                for g in d["goals"]:
+                    if not g["done"] and g["text"] not in seen and g["text"] not in drops:
+                        seen.add(g["text"])
+                        goals.append({"text": g["text"], "from": iso})
+                for b in d["blocks"]:
+                    blocks.append({"s": b["s"], "e": b["e"], "t": b["t"],
+                                   "f": bool(b["f"]), "from": iso})
+            sday = self.store.day(today)
+            sday.setdefault("added", []).extend(goals)
+            sday.setdefault("added_blocks", []).extend(blocks)
+            st["reset"] = {"on": today, "goals": goals, "n_blocks": len(blocks)}
+            self.store.save()
+            return {"goals": len(goals), "blocks": len(blocks), "days": swept}
+
+    def reset_undo(self, now: datetime) -> None:
+        """Take the last reset back: only what it added, nothing else."""
+        today = now.date().isoformat()
+        with self.store.lock:
+            st = self.store.load()
+            rec = st.pop("reset", None)
+            if not rec or rec.get("on") != today:
+                raise ValueError("no reset to undo today")
+            moved = {(g["text"], g.get("from", "")) for g in rec["goals"]}
+            sday = self.store.day(today)
+            sday["added"] = [a for a in sday.get("added", [])
+                             if (a["text"], a.get("from", "")) not in moved]
+            n = int(rec.get("n_blocks", 0))
+            if n:
+                ab = sday.get("added_blocks", [])
+                sday["added_blocks"] = ab[:-n]  # resets append at the end
             self.store.save()
 
     def set_picks(self, date_iso: str, picks: list, confirmed: bool | None, now: datetime) -> None:

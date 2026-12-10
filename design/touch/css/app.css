@@ -133,6 +133,29 @@ html.desk .goals .goal.done .box::after { left: 6px; top: 2px; width: 7px; heigh
 }
 .btn-today:active { background: var(--accent); color: var(--accent-ink); }
 
+/* reset: roll every open goal and past block onto today (confirm screen first) */
+.btn-reset {
+  min-width: 96px;
+  height: 56px;
+  margin-right: 8px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--bg-raised);
+  color: var(--ink-mid);
+  font-size: 17px;
+  font-weight: 700;
+}
+.btn-reset:active { border-color: var(--accent); color: var(--accent); }
+.modal.reset { width: 640px; }
+.rs-sum { padding: 10px 2px 4px; font-size: 19px; color: var(--ink); line-height: 1.35; }
+.rs-row.dim { color: var(--ink-dim); }
+.rs-list { margin: 10px 0 4px; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
+.rs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 14px; border-bottom: 1px solid var(--line-soft); font-size: 18px; }
+.rs-row:last-child { border-bottom: 0; }
+.rs-from { flex: none; font-size: 12px; color: var(--ink-dim); letter-spacing: .08em; text-transform: uppercase; }
+.rs-foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 14px 20px 18px; }
+
 /* segmented nav — slim, lives in the header on every screen */
 .seg { display: flex; gap: 8px; }
 .seg button {

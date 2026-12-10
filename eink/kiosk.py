@@ -12,6 +12,7 @@ POST /api/goal   {date, text, done}
 POST /api/habit  {name, date, done}        (today; yesterday until noon)
 POST /api/carry  {action: move|unmove|drop|restore, text}
 POST /api/picks  {date, picks, confirmed}  (tomorrow's top-3; picks [] clears)
+POST /api/reset  {action: run|undo}        (roll open goals + past blocks onto today)
 
 The same ?at= / ?data= / ?wx= overrides as the old page work on /api/board, so
 scenarios stay reproducible test hooks.
@@ -144,7 +145,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 (stdlib signature)
         url = urlparse(self.path)
         routes = {"/api/goal": self._goal, "/api/habit": self._habit,
-                  "/api/carry": self._carry, "/api/picks": self._picks}
+                  "/api/carry": self._carry, "/api/picks": self._picks,
+                  "/api/reset": self._reset}
         fn = routes.get(url.path)
         if fn is None:
             return self._send(b'{"error":"no such endpoint"}', "application/json", 404)
@@ -163,11 +165,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(b'{"error":"bad JSON"}', "application/json", 400)
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
-            fn(body, qs)
+            res = fn(body, qs)
         except Exception as e:
             msg = json.dumps({"error": f"{type(e).__name__}: {e}"}).encode()
             return self._send(msg, "application/json", 400)
-        return self._send(b'{"ok":true}', "application/json")
+        out = b'{"ok":true}' if res is None else json.dumps(res).encode()
+        return self._send(out, "application/json")
 
     def _board_for(self, qs: dict) -> tuple[Board, datetime]:
         return Board(_goals_path(qs)), _now(qs)
@@ -192,6 +195,16 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(picks, list):
             raise ValueError("picks must be a list")
         board.set_picks(body.get("date", ""), picks, body.get("confirmed"), now)
+
+    def _reset(self, body: dict, qs: dict) -> None:
+        board, now = self._board_for(qs)
+        action = str(body.get("action", "run"))
+        if action == "run":
+            return board.reset(now)
+        elif action == "undo":
+            board.reset_undo(now)
+        else:
+            raise ValueError(f"unknown reset action {action!r}")
 
     # ---------- plumbing ----------
 

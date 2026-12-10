@@ -90,6 +90,7 @@
   let toastTimer = 0;
   let woke = false;            // Full screen tapped: stay up until the night window passes
   let goalFilter = "all";    // goals list tab: all | todo | done (not saved: every load starts on All)
+  let resetArm = false;      // reset confirm screen up? (transient, like the goal tabs)
   let wrapPicks = [];          // goal texts picked for tomorrow, in rank order
   const droppedCarry = () => (D.carry && D.carry.dropped) || [];
 
@@ -114,13 +115,14 @@
   // ---------- server writes: optimistic, rolled back on failure ----------
   // A failed POST reverts the local change and says so; the minute refresh
   // re-reads the server's board anyway, so no state can diverge for long.
-  function api(path, body, revert) {
+  function api(path, body, revert, onok) {
     pending++; writes++;
     // the query rides along: ?data=/&at= select the same board the POST targets
     fetch(path + location.search, { method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(body) })
-      .then((r) => { if (!r.ok) throw new Error("save failed"); })
-      .catch(() => { if (revert) { revert(); renderAll(); showToast("Could not save — change reverted", null); } })
+      .then((r) => { if (!r.ok) throw new Error("save failed"); return r.json(); })
+      .then((j) => { if (onok) onok(j); })
+      .catch(() => { if (revert) { revert(); showToast("Could not save — change reverted", null); renderAll(); } })
       .finally(() => { pending--; });
   }
   function setGoal(date, text, done) {
@@ -146,6 +148,37 @@
     dayData(TODAY).goals.filter((g) => !g.done).forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "carried" }); } });
     dayData(addDays(TODAY, 1)).goals.forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "planned" }); } });
     return out;
+  }
+
+  // ---------- reset: roll open goals and past blocks onto today ----------
+  // What the server will move, computed for the confirm screen: every unticked
+  // goal from the shown past days (never one already on today or dropped from
+  // the carry list) and every block, each tagged with its originating day.
+  function resetPreview() {
+    const goals = [], blocks = [], seen = new Set(dayData(TODAY).goals.map((g) => g.text));
+    const drops = new Set(droppedCarry());
+    let days = 0;
+    Object.keys(D.days).sort().forEach((iso) => {
+      if (iso >= TODAY) return;
+      const d = dayData(iso);
+      if (!d.goals.length && !d.blocks.length) return;
+      days++;
+      d.goals.forEach((g) => {
+        if (!g.done && !seen.has(g.text) && !drops.has(g.text)) { seen.add(g.text); goals.push({ text: g.text, from: iso }); }
+      });
+      d.blocks.forEach((b) => blocks.push({ s: b.s, e: b.e, t: b.t, f: !!b.f, from: iso }));
+    });
+    return { days, goals, blocks };
+  }
+  function resetLocal(pv) { // optimistic DOM only; the server repeats the same sweep
+    const td = dayData(TODAY);
+    pv.goals.forEach((g) => td.goals.unshift({ text: g.text, done: false, added: true, from: g.from }));
+    pv.blocks.forEach((b) => td.blocks.push(b));
+    const moved = new Set(pv.goals.map((g) => g.text + "\n" + g.from));
+    return () => { // exact undo of what this reset added, nothing else
+      td.goals = td.goals.filter((g) => !(g.added && moved.has(g.text + "\n" + g.from)));
+      td.blocks = td.blocks.filter((b) => !pv.blocks.includes(b)); // same objects we pushed
+    };
   }
 
   // ---------- scenario data presets (applied once, to the real sample data,
@@ -241,6 +274,7 @@
       else Q.set(k, v);
     }
     try { history.replaceState(null, "", "?" + Q.toString()); } catch (e) { /* file:// quirks: the view still updates */ }
+    resetArm = false;                  // navigation always dismisses the confirm
     readParams();
     const moved = wasView !== VIEW || wasScreen !== screen;
     if (moved && toast && !toast.sticky) { clearTimeout(toastTimer); toast = null; } // the toast belongs to the screen it was raised on
@@ -251,11 +285,13 @@
   function topbar(viewIso, active) {
     const marker = [];
     if (viewIso !== TODAY && screen === "day") {
-      const label = viewIso === addDays(TODAY, -1) ? "YESTERDAY" : viewIso === addDays(TODAY, 1) ? "TOMORROW" : viewIso > TODAY ? "UPCOMING" : "PAST";
-      const note = viewIso < TODAY ? "read-only" : "plan";
-      marker.push(`<div class="tb-marker">${esc(label)} <span class="ro">· ${note}</span></div>`,
-        `<button class="btn-today" data-action="today">Today</button>`);
+        const label = viewIso === addDays(TODAY, -1) ? "YESTERDAY" : viewIso === addDays(TODAY, 1) ? "TOMORROW" : viewIso > TODAY ? "UPCOMING" : "PAST";
+        const note = viewIso < TODAY ? "read-only" : "plan";
+        marker.push(`<div class="tb-marker">${esc(label)} <span class="ro">· ${note}</span></div>`,
+          `<button class="btn-today" data-action="today">Today</button>`);
     }
+    const resetBtn = viewIso === TODAY && screen === "day" && !D.error // roll-forward; guarded by its confirm screen
+      ? `<button class="btn-reset" data-action="reset-arm">Reset</button>` : "";
     return h(`
       <header class="topbar">
         <div class="tb-date">
@@ -264,6 +300,7 @@
         </div>
         ${marker.join("")}
         <div class="tb-spacer"></div>
+        ${resetBtn}
         <nav class="seg" aria-label="Screens">
           <button data-action="nav" data-v="day" class="${active === "day" ? "on" : ""}">Day</button>
           <button data-action="nav" data-v="week" class="${active === "week" ? "on" : ""}">Week</button>
@@ -741,6 +778,7 @@
   // WEATHER MODAL
   // =================================================================
   function renderModal() {
+    if (resetArm && screen === "day") app.append(resetVeil());
     if (!modalMode || !D.weather) return;
     const veil = h(`
       <div class="modal-veil" data-action="veil">
@@ -786,6 +824,33 @@
     app.append(veil);
   }
 
+  // reset confirm: what will move, listed, before anything changes
+  function resetVeil() {
+    const pv = resetPreview();
+    const rows = pv.goals.slice(0, 12).map((g) =>
+      `<div class="rs-row"><span class="rs-text">${esc(g.text)}</span><span class="rs-from">${fmtShort(g.from)}</span></div>`).join("");
+    const more = pv.goals.length > 12 ? `<div class="rs-row dim">…and ${pv.goals.length - 12} more</div>` : "";
+    const empty = !pv.goals.length && !pv.blocks.length;
+    return h(`
+      <div class="modal-veil" data-action="reset-veil">
+        <div class="modal reset" role="dialog" aria-label="Reset the board">
+          <div class="modal-head">
+            <span class="modal-title">RESET · ROLL FORWARD</span>
+            <button class="btn-close" data-action="reset-close" aria-label="Close">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="rs-sum">${empty ? "Nothing left to roll over — the past is clean."
+              : `${plural(pv.goals.length, "open goal")} and ${plural(pv.blocks.length, "block")} from ${plural(pv.days, "day")} move to today. Goals already ticked stay where they are.`}</div>
+            ${pv.goals.length ? `<div class="rs-list">${rows}${more}</div>` : ""}
+          </div>
+          <div class="rs-foot">
+            <button class="btn-primary" data-action="reset-run" ${empty ? "disabled" : ""}>Move to today</button>
+            <button class="chip" data-action="reset-close">Keep as is</button>
+          </div>
+        </div>
+      </div>`);
+  }
+
   // =================================================================
   // swipe (day navigation) — one set of listeners for the page's lifetime.
   // CSS gives the page `touch-action: pan-y`, so a horizontal drag anywhere
@@ -793,7 +858,7 @@
   // history-back gesture); a vertical drag on a list scrolls it and cancels us.
   // =================================================================
   let sw = null, suppressClick = false;
-  const swipeable = () => screen === "day" && !modalMode && !bad && !D.error && dayState(VIEW) !== "night";
+  const swipeable = () => screen === "day" && !modalMode && !resetArm && !bad && !D.error && dayState(VIEW) !== "night";
   const hints = (dx) => {
     const l = app.querySelector(".swipe-hint.l"), r = app.querySelector(".swipe-hint.r");
     if (l) l.classList.toggle("show", dx > 24 && VIEW > D.FIRST);
@@ -911,6 +976,27 @@
     else if (act === "wrap-again") {
       if (D.wrap[addDays(TODAY, 1)]) D.wrap[addDays(TODAY, 1)].confirmed = false;
       picksSave(false);
+    }
+    else if (act === "reset-arm") { resetArm = true; }
+    else if (act === "reset-close") { resetArm = false; }
+    else if (act === "reset-veil") { if (e.target === btn) resetArm = false; else return; }
+    else if (act === "reset-run") {
+      resetArm = false;
+      const pv = resetPreview();
+      if (pv.goals.length || pv.blocks.length) {
+        const revert = resetLocal(pv);
+        // the toast waits for the server's counts: the sweep reaches further
+        // back than the board payload shows, so the preview can undercount
+        api("/api/reset", { action: "run" }, revert, (j) => {
+          const nG = j && j.goals !== undefined ? j.goals : pv.goals.length;
+          const nB = j && j.blocks !== undefined ? j.blocks : pv.blocks.length;
+          showToast(`Moved ${plural(nG, "open goal")} and ${plural(nB, "block")} to today`, () => {
+            revert();
+            api("/api/reset", { action: "undo" });
+          });
+          renderToast(); // async: no renderAll follows this callback
+        });
+      }
     }
     else if (act === "nav") return go({ screen: btn.dataset.v === "day" ? null : btn.dataset.v, state: null, modal: null });
     else if (act === "today") return go({ day: null });

@@ -69,6 +69,7 @@
   let toast = null;            // { msg, undo(), sticky, born }
   let toastTimer = 0;
   let goalFilter = "all";    // goals list tab: all | todo | done (not saved: every load starts on All)
+  let resetArm = false;      // reset confirm screen up? (transient, like the goal tabs)
   let wrapPicks = [];          // goal texts picked for tomorrow, in rank order
   let wrapDone = Q.has("wrapDone");
   const droppedCarry = new Set();
@@ -92,6 +93,33 @@
     dayData(TODAY).goals.filter((g) => !g.done).forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "carried" }); } });
     dayData(addDays(TODAY, 1)).goals.forEach((g) => { if (!seen.has(g.text)) { seen.add(g.text); out.push({ text: g.text, tag: "planned" }); } });
     return out;
+  }
+
+  // ---------- reset: roll open goals and past blocks onto today (mockup: in memory only) ----------
+  function resetPreview() {
+    const goals = [], blocks = [], seen = new Set(dayData(TODAY).goals.map((g) => g.text));
+    let days = 0;
+    Object.keys(D.days).sort().forEach((iso) => {
+      if (iso >= TODAY) return;
+      const d = dayData(iso);
+      if (!d.goals.length && !d.blocks.length) return;
+      days++;
+      d.goals.forEach((g) => {
+        if (!g.done && !seen.has(g.text)) { seen.add(g.text); goals.push({ text: g.text, from: iso }); }
+      });
+      d.blocks.forEach((b) => blocks.push({ s: b.s, e: b.e, t: b.t, f: !!b.f, from: iso }));
+    });
+    return { days, goals, blocks };
+  }
+  function resetLocal(pv) { // mockup: in memory only; the kiosk build POSTs /api/reset
+    const td = dayData(TODAY);
+    pv.goals.forEach((g) => td.goals.unshift({ text: g.text, done: false, added: true, from: g.from }));
+    pv.blocks.forEach((b) => td.blocks.push(b));
+    const moved = new Set(pv.goals.map((g) => g.text + "\n" + g.from));
+    return () => {
+      td.goals = td.goals.filter((g) => !(g.added && moved.has(g.text + "\n" + g.from)));
+      td.blocks = td.blocks.filter((b) => !pv.blocks.includes(b));
+    };
   }
 
   // ---------- scenario data presets (applied once, to the real sample data,
@@ -186,6 +214,7 @@
       else Q.set(k, v);
     }
     try { history.replaceState(null, "", "?" + Q.toString()); } catch (e) { /* file:// quirks: the view still updates */ }
+    resetArm = false;                  // navigation always dismisses the confirm
     readParams();
     const moved = wasView !== VIEW || wasScreen !== screen;
     if (moved && toast && !toast.sticky) { clearTimeout(toastTimer); toast = null; } // the toast belongs to the screen it was raised on
@@ -201,6 +230,8 @@
       marker.push(`<div class="tb-marker">${esc(label)} <span class="ro">· ${note}</span></div>`,
         `<button class="btn-today" data-action="today">Today</button>`);
     }
+    const resetBtn = viewIso === TODAY && screen === "day"
+      ? `<button class="btn-reset" data-action="reset-arm">Reset</button>` : "";
     return h(`
       <header class="topbar">
         <div class="tb-date">
@@ -209,6 +240,7 @@
         </div>
         ${marker.join("")}
         <div class="tb-spacer"></div>
+        ${resetBtn}
         <nav class="seg" aria-label="Screens">
           <button data-action="nav" data-v="day" class="${active === "day" ? "on" : ""}">Day</button>
           <button data-action="nav" data-v="week" class="${active === "week" ? "on" : ""}">Week</button>
@@ -677,6 +709,7 @@
   // WEATHER MODAL
   // =================================================================
   function renderModal() {
+    if (resetArm && screen === "day") app.append(resetVeil());
     if (!modalMode) return;
     const veil = h(`
       <div class="modal-veil" data-action="veil">
@@ -722,6 +755,33 @@
     app.append(veil);
   }
 
+  // reset confirm: what will move, listed, before anything changes
+  function resetVeil() {
+    const pv = resetPreview();
+    const rows = pv.goals.slice(0, 12).map((g) =>
+      `<div class="rs-row"><span class="rs-text">${esc(g.text)}</span><span class="rs-from">${fmtShort(g.from)}</span></div>`).join("");
+    const more = pv.goals.length > 12 ? `<div class="rs-row dim">…and ${pv.goals.length - 12} more</div>` : "";
+    const empty = !pv.goals.length && !pv.blocks.length;
+    return h(`
+      <div class="modal-veil" data-action="reset-veil">
+        <div class="modal reset" role="dialog" aria-label="Reset the board">
+          <div class="modal-head">
+            <span class="modal-title">RESET · ROLL FORWARD</span>
+            <button class="btn-close" data-action="reset-close" aria-label="Close">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="rs-sum">${empty ? "Nothing left to roll over — the past is clean."
+              : `${plural(pv.goals.length, "open goal")} and ${plural(pv.blocks.length, "block")} from ${plural(pv.days, "day")} move to today. Goals already ticked stay where they are.`}</div>
+            ${pv.goals.length ? `<div class="rs-list">${rows}${more}</div>` : ""}
+          </div>
+          <div class="rs-foot">
+            <button class="btn-primary" data-action="reset-run" ${empty ? "disabled" : ""}>Move to today</button>
+            <button class="chip" data-action="reset-close">Keep as is</button>
+          </div>
+        </div>
+      </div>`);
+  }
+
   // =================================================================
   // swipe (day navigation) — one set of listeners for the page's lifetime.
   // CSS gives the page `touch-action: pan-y`, so a horizontal drag anywhere
@@ -729,7 +789,7 @@
   // history-back gesture); a vertical drag on a list scrolls it and cancels us.
   // =================================================================
   let sw = null, suppressClick = false;
-  const swipeable = () => screen === "day" && !modalMode && !bad && dayState(VIEW) !== "night";
+  const swipeable = () => screen === "day" && !modalMode && !resetArm && !bad && dayState(VIEW) !== "night";
   const hints = (dx) => {
     const l = app.querySelector(".swipe-hint.l"), r = app.querySelector(".swipe-hint.r");
     if (l) l.classList.toggle("show", dx > 24 && VIEW > D.FIRST);
@@ -813,6 +873,17 @@
       else if (wrapPicks.length < 3) wrapPicks.push(text);
     } else if (act === "wrap-confirm") wrapDone = true;
     else if (act === "wrap-again") wrapDone = false;
+    else if (act === "reset-arm") { resetArm = true; }
+    else if (act === "reset-close") { resetArm = false; }
+    else if (act === "reset-veil") { if (e.target === btn) resetArm = false; else return; }
+    else if (act === "reset-run") {
+      resetArm = false;
+      const pv = resetPreview();
+      if (pv.goals.length || pv.blocks.length) {
+        const revert = resetLocal(pv);
+        showToast(`Moved ${plural(pv.goals.length, "open goal")} and ${plural(pv.blocks.length, "block")} to today`, revert);
+      }
+    }
     else if (act === "nav") return go({ screen: btn.dataset.v === "day" ? null : btn.dataset.v, state: null, modal: null });
     else if (act === "today") return go({ day: null });
     else if (act === "open-day") return go({ screen: null, day: btn.dataset.iso === TODAY ? null : btn.dataset.iso });
