@@ -12,7 +12,9 @@ POST /api/goal   {date, text, done}
 POST /api/habit  {name, date, done}        (today; yesterday until noon)
 POST /api/carry  {action: move|unmove|drop|restore, text}
 POST /api/picks  {date, picks, confirmed}  (tomorrow's top-3; picks [] clears)
-POST /api/reset  {action: run|undo}        (roll open goals + past blocks onto today)
+POST /api/reset  {action: run|undo}        (run: roll open goals + past blocks onto
+                                            today; optional roll/delete selections
+                                            move or remove exactly the listed items)
 
 The same ?at= / ?data= / ?wx= overrides as the old page work on /api/board, so
 scenarios stay reproducible test hooks.
@@ -196,11 +198,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("picks must be a list")
         board.set_picks(body.get("date", ""), picks, body.get("confirmed"), now)
 
-    def _reset(self, body: dict, qs: dict) -> None:
+    def _reset(self, body: dict, qs: dict) -> dict:
         board, now = self._board_for(qs)
         action = str(body.get("action", "run"))
         if action == "run":
-            return board.reset(now)
+            # absent selections keep the sweep-everything behaviour; present
+            # ones must validate against the server's own candidate set
+            return board.reset(now, body.get("roll"), body.get("delete"))
         elif action == "undo":
             board.reset_undo(now)
         else:

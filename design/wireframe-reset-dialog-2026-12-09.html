@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!-- Wireframe only — throwaway mockup for the Reset / roll-forward redesign, 2026-12-09.
+     Not served by anything; palette + type copied from eink/webui/css/app.css.
+     1024x600 kiosk proportions. Checkboxes and the per-row ✕ are real <input>s
+     so the states can be tapped, but nothing here is app code. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>wireframe — reset / roll forward (selective)</title>
+<style>
+  :root {
+    --bg: #171a1f; --bg-raised: #1f2329; --bg-sunken: #121418;
+    --ink: #eceae4; --ink-mid: #b4b1aa; --ink-dim: #8d8b86; --ink-faint: #6c6b68;
+    --line: #2e333b; --line-soft: #262b32;
+    --accent: #e5a54b; --accent-ink: #10131a;
+    --done: #7cc38a; --overdue: #e07a5f; --shade: rgba(0,0,0,.45);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1024px; height: 600px; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 400 17px/1.35 "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", sans-serif;
+    user-select: none;
+  }
+  button, label { cursor: pointer; }
+
+  /* dimmed board behind the veil, hinted at only */
+  .stage { position: relative; width: 1024px; height: 600px; }
+  .ghost { position: absolute; inset: 0; padding: 90px 40px; color: var(--ink-faint); font-size: 15px; }
+  .veil {
+    position: absolute; inset: 0; background: var(--shade);
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .modal {
+    width: 880px; max-height: 548px;
+    display: flex; flex-direction: column;
+    background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.5);
+  }
+  .modal-head { flex: none; display: flex; align-items: center; padding: 10px 12px 0 20px; gap: 10px; }
+  .modal-title { font-size: 13px; font-weight: 700; letter-spacing: .14em; color: var(--ink-dim); margin-right: auto; }
+  .btn-close { width: 56px; height: 56px; font-size: 24px; color: var(--ink-mid); border-radius: 50%; background: none; border: none; }
+  .btn-close:active { background: var(--bg-sunken); }
+
+  .rs-sum { padding: 8px 2px 2px; font-size: 19px; color: var(--ink); }
+  .rs-sum small { display: block; font-size: 14.5px; color: var(--ink-dim); margin-top: 2px; }
+
+  /* list toolbar: live count + bulk ticks */
+  .rs-bar { display: flex; align-items: center; gap: 10px; padding: 10px 2px 8px; }
+  .rs-count { font-size: 13px; font-weight: 700; letter-spacing: .14em; color: var(--ink-dim); margin-right: auto; }
+  .chip {
+    height: 40px; padding: 0 16px; font-size: 14.5px; font-weight: 700;
+    color: var(--ink-mid); border: 1px solid var(--line); border-radius: 20px; background: var(--bg-sunken);
+  }
+  .chip:active { border-color: var(--accent); color: var(--accent); }
+
+  .rs-list { overflow-y: auto; min-height: 0; border: 1px solid var(--line-soft); border-radius: 10px;
+             scrollbar-width: none; background: var(--bg); }
+  .rs-list::-webkit-scrollbar { display: none; }
+
+    /* day separator */
+  .rs-day { padding: 7px 14px 5px; font-size: 12px; font-weight: 700; letter-spacing: .1em;
+            color: var(--ink-faint); text-transform: uppercase;
+            border-bottom: 1px solid var(--line-soft); background: var(--bg-sunken); position: sticky; top: 0; }
+  .rs-day:first-child { border-radius: 9px 9px 0 0; }
+
+    /* one candidate row: tick = roll, ✕ = delete outright.
+       `deleted` rows keep their space so the finger target never moves. */
+  .row { display: flex; align-items: center; gap: 14px; padding: 4px 10px 4px 12px;
+         min-height: 52px; border-bottom: 1px solid var(--line-soft); }
+  .row:last-child { border-bottom: 0; }
+  .row:hover { background: rgba(255,255,255,.02); }
+
+  .ck { position: absolute; opacity: 0; pointer-events: none; }
+  .box { flex: none; width: 30px; height: 30px; border: 2px solid var(--ink-mid); border-radius: 8px;
+         display: flex; align-items: center; justify-content: center; }
+    /* pure-CSS tick */
+  .row input.ck:checked ~ .box { background: var(--accent); border-color: var(--accent); }
+  .row input.ck:checked ~ .box::after {
+    content: ""; width: 9px; height: 15px; margin-top: -3px;
+    border: solid var(--accent-ink); border-width: 0 2.5px 2.5px 0; transform: rotate(42deg);
+  }
+
+  .txt { flex: 1; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { flex: none; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-dim); }
+  .meta.time { font-variant-numeric: tabular-nums; letter-spacing: .04em; font-size: 14px; }
+  .meta.dropped { color: var(--overdue); }
+
+    /* delete toggle: ✕ becomes ↺, row dims, tick box hides */
+  .del { position: absolute; opacity: 0; pointer-events: none; }
+  .x { flex: none; width: 44px; height: 44px; margin-right: 2px; border-radius: 50%;
+       display: flex; align-items: center; justify-content: center;
+       font-size: 19px; color: var(--ink-faint); }
+  .x::before { content: "✕"; }
+  .x:active { background: var(--bg-sunken); color: var(--overdue); }
+  .row:has(input.del:checked) .x::before { content: "↺"; color: var(--ink-mid); }
+  .row:has(input.del:checked) .box { display: none; }
+  .row:has(input.del:checked) .txt { color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .row:has(input.del:checked) .ckmark { display: none; } /* spacer keeps rows aligned */
+  .ckmark { flex: none; width: 30px; height: 30px; }
+  .row:not(:has(input.del:checked)) .ckmark { display: none; }
+
+    /* undo strip shown right after a delete tap, before Apply (wireframe note) */
+  .foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 14px 20px 16px; }
+  .foot .sum { margin-right: auto; font-size: 15px; color: var(--ink-mid); }
+  .foot .sum b { color: var(--ink); }
+  .btn-ghost {
+    height: 56px; padding: 0 22px; font-size: 17px; font-weight: 700;
+    color: var(--ink-mid); border: 1px solid var(--line); border-radius: 28px; background: var(--bg-raised);
+  }
+  .btn-primary {
+    height: 56px; padding: 0 26px; font-size: 17px; font-weight: 700;
+    border: 1px solid var(--accent); border-radius: 28px;
+    background: var(--accent); color: var(--accent-ink);
+  }
+  .btn-primary:active { filter: brightness(.92); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="ghost">…day screen behind the veil (unchanged)…</div>
+
+  <div class="veil">
+    <div class="modal" role="dialog" aria-label="Reset the board">
+      <div class="modal-head">
+        <span class="modal-title">RESET · ROLL FORWARD</span>
+        <button class="btn-close" aria-label="Close">✕</button>
+      </div>
+
+      <div style="padding: 0 20px; display: flex; flex-direction: column; min-height: 0; flex: 1;">
+        <div class="rs-sum">
+          Pick what today inherits.
+          <small>Tick = move to today · ✕ = delete from the past for good · untick = leave it where it is.
+                 Newest day first.</small>
+        </div>
+
+        <div class="rs-bar">
+          <span class="rs-count">4 GOALS · 2 BLOCKS FROM 2 DAYS</span>
+          <button class="chip">All</button>
+          <button class="chip">None</button>
+        </div>
+
+        <div class="rs-list">
+          <div class="rs-day">Tue 8 Dec — yesterday</div>
+
+          <label class="row">
+            <input class="ck" type="checkbox" checked><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Clear inbox to zero</span>
+            <input class="del" type="checkbox"><span class="x"></span>
+          </label>
+
+          <label class="row">
+            <input class="ck" type="checkbox"><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Renew domain name</span>
+            <span class="meta">deleting</span>
+            <input class="del" type="checkbox" checked><span class="x"></span>
+          </label>
+
+          <label class="row">
+            <input class="ck" type="checkbox" checked><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Deep work: quarterly planning</span>
+            <span class="meta time">09:00–10:30</span>
+            <input class="del" type="checkbox"><span class="x"></span>
+          </label>
+
+          <div class="rs-day">Mon 7 Dec</div>
+
+          <label class="row">
+            <input class="ck" type="checkbox" checked><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Back up photo library</span>
+            <input class="del" type="checkbox"><span class="x"></span>
+          </label>
+
+          <label class="row">
+            <input class="ck" type="checkbox"><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Water the plants</span>
+            <span class="meta dropped">dropped</span>
+            <input class="del" type="checkbox"><span class="x"></span>
+          </label>
+
+          <label class="row">
+            <input class="ck" type="checkbox"><span class="ckmark" hidden></span>
+            <span class="box"></span>
+            <span class="txt">Offsite sync</span>
+            <span class="meta time">14:00–15:30</span>
+            <input class="del" type="checkbox"><span class="x"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="foot">
+        <span class="sum"><b>Move 2 goals · 1 block</b> — delete 1</span>
+        <button class="btn-ghost">Keep as is</button>
+        <button class="btn-primary">Apply</button>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

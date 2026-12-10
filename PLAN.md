@@ -90,6 +90,13 @@ green in tests. Deploy target is the Pi 4 `goalboard`, user `kiosk`.
       goal and every block from past days onto today (`POST /api/reset`, undo in the
       toast); done goals and the past days themselves untouched; dropped carry goals
       stay dropped
+- [x] Reset dialog redesign (2026-12-10, `design/reset-dialog-proposal-2026-12-09.md`):
+      per-row tick = move / ✕ = delete, newest day first, dropped goals listed
+      unticked; All/None chips, live counts, Apply disabled at zero;
+      `POST /api/reset` run takes an explicit roll/delete selection (absent =
+      old sweep; unknown entries → 400; deletions edit the day snapshot, undo
+      restores them); toast `Moved X · deleted Y`, one combined undo.
+      Mirrored in `design/touch/`
 - [x] Weather location set on the Pi: Columbus, Ohio (`EINK_LAT` / `EINK_LON` in
       `~/goalboard/data/kiosk.env`)
 - [ ] Tim: one-minute finger test on the glass (swipe days, tick, undo, habits,

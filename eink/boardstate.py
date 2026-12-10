@@ -107,6 +107,27 @@ def _plan_of(raw: dict, iso: str) -> dict | None:
     return {"goals": goals, "blocks": blocks}
 
 
+def _sel(sel: dict | None, name: str) -> dict | None:
+    """Validate an explicit reset selection: {goals: [...], blocks: [...]}.
+    None stays None (no selection = the sweep-all default)."""
+    if sel is None:
+        return None
+    if not isinstance(sel, dict):
+        raise ValueError(f"{name} must be an object")
+    out = {}
+    for k in ("goals", "blocks"):
+        v = sel.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+            raise ValueError(f"{name}.{k} must be a list of objects")
+        out[k] = v
+    return out
+
+
+def _day_of(item: dict, key: str) -> str | None:
+    """The day an explicit reset entry points at; None if missing."""
+    return str(item.get(key, "") or "") or None
+
+
 class Board:
     """One goals file + its state file, merged. `now` is injectable for tests
     and for the ?at= override; every view and mutation is keyed off it."""
@@ -331,23 +352,34 @@ class Board:
                 raise ValueError(f"unknown carry action {action!r}")
             self.store.save()
 
-    def reset(self, now: datetime) -> dict:
-        """Roll every still-open goal and every block from days before today
-        onto today (the Reset button). Done goals stay in their day's history;
-        goals dropped from today's carry list stay dropped; anything already on
-        today is not duplicated. The past is never modified — the state file
-        only gains `added` / `added_blocks` entries on today. Returns what
-        moved, and remembers it so one undo can take it all back."""
+    def reset(self, now: datetime, roll: dict | None = None,
+              delete: dict | None = None) -> dict:
+        """Roll goals and blocks from days before today onto today (the Reset
+        button). Without an explicit selection this sweeps everything: every
+        still-open goal (never one already on today, dropped from the carry
+        list, or done) and every past block. With `roll` / `delete` —
+        {goals: [...], blocks: [...]} — only the listed entries are moved or
+        removed; each is validated against the candidate set the sweep uses
+        (dropped goals included, since listing one revives it), and anything
+        unknown raises ValueError so the client's toast never lies. Done goals
+        stay in their day's history; deletions edit the day's snapshot in the
+        state file — `day()` force-snapshots first, exactly as on first serve —
+        never goals.toml. Returns what moved and what was deleted, and
+        remembers it all so one undo takes it back."""
         today = now.date().isoformat()
         raw, err = self._load_plan()
         if err:
             raise ValueError("goals file unreadable")
+        roll = _sel(roll, "roll")
+        delete = _sel(delete, "delete")
         with self.store.lock:
             st = self.store.load()
             seen = {g["text"] for g in self.day(raw, st, today, today)["goals"]}
             drops = set(st["carry"].get(today, {}).get("dropped", []))
             goals: list[dict] = []
             blocks: list[dict] = []
+            cand_g: dict[tuple[str, str], dict] = {}
+            cand_b: dict[tuple[str, str, str, str], dict] = {}
             swept = 0
             for iso in sorted(set(raw.get("days", {})) | set(st["days"])):
                 if iso >= today:
@@ -355,21 +387,75 @@ class Board:
                 swept += 1
                 d = self.day(raw, st, iso, today)  # snapshots unseen past days
                 for g in d["goals"]:
-                    if not g["done"] and g["text"] not in seen and g["text"] not in drops:
-                        seen.add(g["text"])
-                        goals.append({"text": g["text"], "from": iso})
+                    if not g["done"] and g["text"] not in seen:
+                        if roll is None and g["text"] not in drops:
+                            seen.add(g["text"])
+                            goals.append({"text": g["text"], "from": iso})
+                        cand_g[(iso, g["text"])] = g
                 for b in d["blocks"]:
-                    blocks.append({"s": b["s"], "e": b["e"], "t": b["t"],
-                                   "f": bool(b["f"]), "from": iso})
+                    if roll is None:
+                        blocks.append({"s": b["s"], "e": b["e"], "t": b["t"],
+                                       "f": bool(b["f"]), "from": iso})
+                    cand_b[(iso, b["s"], b["e"], b["t"])] = b
+            undrop: list[str] = []
+            if roll is not None:
+                for g in roll["goals"]:
+                    iso, text = _day_of(g, "from"), str(g.get("text", ""))
+                    if not iso or (iso, text) not in cand_g:
+                        raise ValueError(f"not a rollable goal: {g!r}")
+                    goals.append({"text": text, "from": iso})
+                    if text in drops:  # restore + move: the drop is superseded
+                        drops.discard(text)
+                        undrop.append(text)
+                for b in roll["blocks"]:
+                    iso = _day_of(b, "from")
+                    key = (iso, str(b.get("s", "")), str(b.get("e", "")), str(b.get("t", "")))
+                    if not iso or key not in cand_b:
+                        raise ValueError(f"not a rollable block: {b!r}")
+                    blocks.append({"s": key[1], "e": key[2], "t": key[3],
+                                   "f": bool(cand_b[key]["f"]), "from": iso})
+            deleted: list[dict] = []
+            if delete is not None:
+                for g in delete["goals"]:
+                    iso, text = _day_of(g, "date"), str(g.get("text", ""))
+                    if not iso or (iso, text) not in cand_g:
+                        raise ValueError(f"not a deletable goal: {g!r}")
+                    items = st["days"][iso]["plan"]["goals"]
+                    item = next(x for x in items if x["text"] == text)
+                    deleted.append({"date": iso, "kind": "goal", "i": items.index(item),
+                                    "item": item})
+                for b in delete["blocks"]:
+                    iso = _day_of(b, "date")
+                    key = (iso, str(b.get("s", "")), str(b.get("e", "")), str(b.get("t", "")))
+                    if not iso or key not in cand_b:
+                        raise ValueError(f"not a deletable block: {b!r}")
+                    items = st["days"][iso]["plan"]["blocks"]
+                    item = next(x for x in items
+                                if (x["s"], x["e"], x["t"]) == key[1:])
+                    deleted.append({"date": iso, "kind": "block", "i": items.index(item),
+                                    "item": item})
+                for d in deleted:  # out of the snapshot, at the recorded place
+                    plan = st["days"][d["date"]]["plan"]
+                    lst = plan["goals"] if d["kind"] == "goal" else plan["blocks"]
+                    lst.remove(d["item"])
             sday = self.store.day(today)
             sday.setdefault("added", []).extend(goals)
             sday.setdefault("added_blocks", []).extend(blocks)
-            st["reset"] = {"on": today, "goals": goals, "n_blocks": len(blocks)}
+            if undrop:  # rolled goals leave today's drop record
+                rec = st["carry"].setdefault(today, {}).setdefault("dropped", [])
+                for t in undrop:
+                    if t in rec:
+                        rec.remove(t)
+            st["reset"] = {"on": today, "goals": goals, "n_blocks": len(blocks),
+                           "deleted": deleted, "undropped": undrop}
             self.store.save()
-            return {"goals": len(goals), "blocks": len(blocks), "days": swept}
+            return {"goals": len(goals), "blocks": len(blocks), "days": swept,
+                    "deleted": {"goals": sum(d["kind"] == "goal" for d in deleted),
+                                "blocks": sum(d["kind"] == "block" for d in deleted)}}
 
     def reset_undo(self, now: datetime) -> None:
-        """Take the last reset back: only what it added, nothing else."""
+        """Take the last reset back: only what it did, nothing else — added
+        rows trimmed, deleted history re-inserted, revived drops re-dropped."""
         today = now.date().isoformat()
         with self.store.lock:
             st = self.store.load()
@@ -384,6 +470,17 @@ class Board:
             if n:
                 ab = sday.get("added_blocks", [])
                 sday["added_blocks"] = ab[:-n]  # resets append at the end
+            for d in rec.get("deleted", []):  # deleted history goes back in
+                plan = st["days"].get(d["date"], {}).get("plan")
+                if plan is None:
+                    continue
+                lst = plan["goals"] if d["kind"] == "goal" else plan["blocks"]
+                if not any(x == d["item"] for x in lst):
+                    lst.insert(min(d["i"], len(lst)), d["item"])
+            for t in rec.get("undropped", []):  # a revived drop is a drop again
+                drops = st["carry"].setdefault(today, {}).setdefault("dropped", [])
+                if t not in drops:
+                    drops.append(t)
             self.store.save()
 
     def set_picks(self, date_iso: str, picks: list, confirmed: bool | None, now: datetime) -> None:

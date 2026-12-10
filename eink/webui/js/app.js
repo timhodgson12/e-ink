@@ -91,6 +91,10 @@
   let woke = false;            // Full screen tapped: stay up until the night window passes
   let goalFilter = "all";    // goals list tab: all | todo | done (not saved: every load starts on All)
   let resetArm = false;      // reset confirm screen up? (transient, like the goal tabs)
+  let resetRows = null;      // candidate rows while the dialog is up (see resetPreview)
+  let resetTick = new Set(); // keys of rows to move to today
+  let resetDel = new Set();  // keys of rows to delete from the past
+  let resetUndone = new Map(); // tick state before a row was marked for deletion
   let wrapPicks = [];          // goal texts picked for tomorrow, in rank order
   const droppedCarry = () => (D.carry && D.carry.dropped) || [];
 
@@ -150,34 +154,54 @@
     return out;
   }
 
-  // ---------- reset: roll open goals and past blocks onto today ----------
-  // What the server will move, computed for the confirm screen: every unticked
-  // goal from the shown past days (never one already on today or dropped from
-  // the carry list) and every block, each tagged with its originating day.
+  // ---------- reset: pick what today inherits (roll forward / delete) ----------
+  // Every candidate from the shown past days, newest day first and later
+  // positions within a day first (creation time is recorded nowhere; day desc
+  // + position is the honest proxy). Per row: tick = move to today, ✕ = delete
+  // from the past. Pre-ticked = exactly what the server's sweep would move, so
+  // Reset > Apply stays the one-tap act it was; dropped carry goals appear
+  // unticked, tagged DROPPED — ticking one revives it (restore + move).
   function resetPreview() {
-    const goals = [], blocks = [], seen = new Set(dayData(TODAY).goals.map((g) => g.text));
+    const rows = [], seen = new Set(dayData(TODAY).goals.map((g) => g.text));
     const drops = new Set(droppedCarry());
     let days = 0;
-    Object.keys(D.days).sort().forEach((iso) => {
+    Object.keys(D.days).sort().reverse().forEach((iso) => {
       if (iso >= TODAY) return;
-      const d = dayData(iso);
-      if (!d.goals.length && !d.blocks.length) return;
-      days++;
-      d.goals.forEach((g) => {
-        if (!g.done && !seen.has(g.text) && !drops.has(g.text)) { seen.add(g.text); goals.push({ text: g.text, from: iso }); }
+      const day = [];
+      dayData(iso).goals.slice().reverse().forEach((g) => {
+        if (!g.done && !seen.has(g.text)) {
+          seen.add(g.text);
+          const dropped = drops.has(g.text);
+          day.push({ kind: "g", text: g.text, from: iso, dropped, tick: !dropped });
+        }
       });
-      d.blocks.forEach((b) => blocks.push({ s: b.s, e: b.e, t: b.t, f: !!b.f, from: iso }));
+      dayData(iso).blocks.slice().reverse().forEach((b) =>
+        day.push({ kind: "b", s: b.s, e: b.e, t: b.t, f: !!b.f, from: iso, tick: true }));
+      if (day.length) { days++; rows.push(...day); }
     });
-    return { days, goals, blocks };
+    return { days, rows };
   }
-  function resetLocal(pv) { // optimistic DOM only; the server repeats the same sweep
+  const resetKey = (r) => (r.kind === "g" ? `g${r.text}\n${r.from}` : `b${r.s}\n${r.e}\n${r.t}\n${r.from}`);
+  function resetLocal(sel) { // optimistic DOM only; the server repeats the same moves
+    const snap = {};
+    const keep = (iso) => { if (!snap[iso]) { const d = dayData(iso); snap[iso] = { g: d.goals.slice(), b: d.blocks.slice() }; } };
+    keep(TODAY);
+    sel.delG.forEach((r) => keep(r.from));
+    sel.delB.forEach((r) => keep(r.from));
+    const drops = D.carry ? D.carry.dropped : [];
+    const dropSnap = drops.slice();
     const td = dayData(TODAY);
-    pv.goals.forEach((g) => td.goals.unshift({ text: g.text, done: false, added: true, from: g.from }));
-    pv.blocks.forEach((b) => td.blocks.push(b));
-    const moved = new Set(pv.goals.map((g) => g.text + "\n" + g.from));
-    return () => { // exact undo of what this reset added, nothing else
-      td.goals = td.goals.filter((g) => !(g.added && moved.has(g.text + "\n" + g.from)));
-      td.blocks = td.blocks.filter((b) => !pv.blocks.includes(b)); // same objects we pushed
+    sel.rollG.forEach((g) => {
+      td.goals.unshift({ text: g.text, done: false, added: true, from: g.from });
+      const k = drops.indexOf(g.text);
+      if (k >= 0) drops.splice(k, 1); // a revived dropped goal leaves the drop record
+    });
+    sel.rollB.forEach((b) => td.blocks.push({ s: b.s, e: b.e, t: b.t, f: b.f, from: b.from }));
+    sel.delG.forEach((r) => { const d = dayData(r.from); d.goals = d.goals.filter((g) => g.text !== r.text); });
+    sel.delB.forEach((r) => { const d = dayData(r.from); d.blocks = d.blocks.filter((b) => !(b.s === r.s && b.e === r.e && b.t === r.t)); });
+    return () => { // exact undo: the arrays as they were, nothing else
+      Object.entries(snap).forEach(([iso, s]) => { const d = dayData(iso); d.goals = s.g; d.blocks = s.b; });
+      if (D.carry) D.carry.dropped = dropSnap;
     };
   }
 
@@ -824,13 +848,39 @@
     app.append(veil);
   }
 
-  // reset confirm: what will move, listed, before anything changes
+  // reset dialog: every candidate row, tick or delete, nothing committed
+  // until Apply. Live counts up top, live summary + Apply in the footer.
   function resetVeil() {
-    const pv = resetPreview();
-    const rows = pv.goals.slice(0, 12).map((g) =>
-      `<div class="rs-row"><span class="rs-text">${esc(g.text)}</span><span class="rs-from">${fmtShort(g.from)}</span></div>`).join("");
-    const more = pv.goals.length > 12 ? `<div class="rs-row dim">…and ${pv.goals.length - 12} more</div>` : "";
-    const empty = !pv.goals.length && !pv.blocks.length;
+    const live = resetRows.filter((r) => !resetDel.has(resetKey(r)));
+    const nG = live.filter((r) => r.kind === "g").length;
+    const nB = live.length - nG;
+    const days = new Set(live.map((r) => r.from)).size;
+    const mvG = live.filter((r) => r.kind === "g" && resetTick.has(resetKey(r))).length;
+    const mvB = live.filter((r) => r.kind === "b" && resetTick.has(resetKey(r))).length;
+    const nDel = resetDel.size;
+    const empty = !resetRows.length;
+    let last = "";
+    const list = resetRows.map((r, i) => {
+      const head = r.from === last ? "" :
+        `<div class="rs-day">${fmtShort(r.from)}${r.from === addDays(TODAY, -1) ? " — yesterday" : ""}</div>`;
+      last = r.from;
+      const k = resetKey(r), del = resetDel.has(k);
+      const meta = r.kind === "b" ? `<span class="rs-meta time">${r.s}–${r.e}</span>`
+        : r.dropped ? `<span class="rs-meta dropped">dropped</span>` : "";
+      return head + `
+        <div class="rs-row ${del ? "del" : ""}">
+          <button class="rs-main" data-action="rs-tick" data-i="${i}" aria-pressed="${resetTick.has(k)}">
+            <span class="rs-box"></span>
+            <span class="rs-text">${esc(r.kind === "g" ? r.text : r.t)}</span>
+            ${meta}
+          </button>
+          <button class="rs-x" data-action="rs-del" data-i="${i}"
+                  aria-label="${del ? "Keep" : "Delete"} ${esc(r.kind === "g" ? r.text : r.t)}">${del ? "↺" : "✕"}</button>
+        </div>`;
+    }).join("");
+    const moves = mvG + mvB;
+    const msum = mvG && mvB ? `Move <b>${plural(mvG, "goal")} · ${plural(mvB, "block")}</b>`
+      : moves ? `Move <b>${mvG ? plural(mvG, "goal") : plural(mvB, "block")}</b>` : "Move nothing";
     return h(`
       <div class="modal-veil" data-action="reset-veil">
         <div class="modal reset" role="dialog" aria-label="Reset the board">
@@ -838,14 +888,21 @@
             <span class="modal-title">RESET · ROLL FORWARD</span>
             <button class="btn-close" data-action="reset-close" aria-label="Close">✕</button>
           </div>
-          <div class="modal-body">
+          <div class="rs-body">
             <div class="rs-sum">${empty ? "Nothing left to roll over — the past is clean."
-              : `${plural(pv.goals.length, "open goal")} and ${plural(pv.blocks.length, "block")} from ${plural(pv.days, "day")} move to today. Goals already ticked stay where they are.`}</div>
-            ${pv.goals.length ? `<div class="rs-list">${rows}${more}</div>` : ""}
+              : `Pick what today inherits.<small>tick = move · ✕ = delete · untick = leave it — newest day first</small>`}</div>
+            ${empty ? "" : `
+            <div class="rs-bar">
+              <span class="rs-count">${plural(nG, "GOAL")} · ${plural(nB, "BLOCK")} FROM ${plural(days, "DAY")}</span>
+              <button class="chip" data-action="rs-all">All</button>
+              <button class="chip" data-action="rs-none">None</button>
+            </div>
+            <div class="rs-list fade-y" data-keep="rs">${list}</div>`}
           </div>
           <div class="rs-foot">
-            <button class="btn-primary" data-action="reset-run" ${empty ? "disabled" : ""}>Move to today</button>
+            <span class="rs-sumline">${msum}${nDel ? ` — delete ${plural(nDel, "item")}` : ""}</span>
             <button class="chip" data-action="reset-close">Keep as is</button>
+            <button class="btn-primary" data-action="reset-run" ${moves + nDel ? "" : "disabled"}>Apply</button>
           </div>
         </div>
       </div>`);
@@ -977,25 +1034,70 @@
       if (D.wrap[addDays(TODAY, 1)]) D.wrap[addDays(TODAY, 1)].confirmed = false;
       picksSave(false);
     }
-    else if (act === "reset-arm") { resetArm = true; }
+    else if (act === "reset-arm") {
+      const pv = resetPreview(); // frozen for the dialog's lifetime
+      resetRows = pv.rows;
+      resetTick = new Set(resetRows.filter((r) => r.tick).map(resetKey));
+      resetDel = new Set();
+      resetUndone = new Map();
+      resetArm = true;
+    }
     else if (act === "reset-close") { resetArm = false; }
     else if (act === "reset-veil") { if (e.target === btn) resetArm = false; else return; }
+    else if (act === "rs-tick") {
+      const r = resetRows && resetRows[i];
+      if (!r || resetDel.has(resetKey(r))) return; // a deleted row has no checkbox
+      const k = resetKey(r);
+      if (resetTick.has(k)) resetTick.delete(k); else resetTick.add(k);
+    }
+    else if (act === "rs-del") {
+      const r = resetRows && resetRows[i];
+      if (!r) return;
+      const k = resetKey(r);
+      if (resetDel.has(k)) { // ↺: the in-dialog undo — back to the tick state it had
+        resetDel.delete(k);
+        if (resetUndone.get(k)) resetTick.add(k);
+        resetUndone.delete(k);
+      } else { // a row is rolled or deleted, never both
+        resetUndone.set(k, resetTick.has(k));
+        resetTick.delete(k);
+        resetDel.add(k);
+      }
+    }
+    else if (act === "rs-all") {
+      resetRows.forEach((r) => { const k = resetKey(r); if (!resetDel.has(k)) resetTick.add(k); });
+    }
+    else if (act === "rs-none") { resetTick.clear(); }
     else if (act === "reset-run") {
-      resetArm = false;
-      const pv = resetPreview();
-      if (pv.goals.length || pv.blocks.length) {
-        const revert = resetLocal(pv);
-        // the toast waits for the server's counts: the sweep reaches further
-        // back than the board payload shows, so the preview can undercount
-        api("/api/reset", { action: "run" }, revert, (j) => {
-          const nG = j && j.goals !== undefined ? j.goals : pv.goals.length;
-          const nB = j && j.blocks !== undefined ? j.blocks : pv.blocks.length;
-          showToast(`Moved ${plural(nG, "open goal")} and ${plural(nB, "block")} to today`, () => {
-            revert();
-            api("/api/reset", { action: "undo" });
+      const sel = { rollG: [], rollB: [], delG: [], delB: [] };
+      resetRows.forEach((r) => {
+        const k = resetKey(r);
+        if (resetDel.has(k)) (r.kind === "g" ? sel.delG : sel.delB).push(r);
+        else if (resetTick.has(k)) (r.kind === "g" ? sel.rollG : sel.rollB).push(r);
+      });
+      resetArm = false; resetRows = null;
+      if (sel.rollG.length + sel.rollB.length + sel.delG.length + sel.delB.length) {
+        const revert = resetLocal(sel);
+        // the explicit selection is the whole transaction; the server
+        // validates it and one undo takes back moves and deletions together
+        api("/api/reset", { action: "run",
+          roll: { goals: sel.rollG.map((g) => ({ text: g.text, from: g.from })),
+                  blocks: sel.rollB.map((b) => ({ s: b.s, e: b.e, t: b.t, f: b.f, from: b.from })) },
+          delete: { goals: sel.delG.map((g) => ({ date: g.from, text: g.text })),
+                    blocks: sel.delB.map((b) => ({ date: b.from, s: b.s, e: b.e, t: b.t })) } },
+          revert, (j) => {
+            const nG = j && j.goals !== undefined ? j.goals : sel.rollG.length;
+            const nB = j && j.blocks !== undefined ? j.blocks : sel.rollB.length;
+            const dG = j && j.deleted ? j.deleted.goals : sel.delG.length;
+            const dB = j && j.deleted ? j.deleted.blocks : sel.delB.length;
+            let msg = `Moved ${plural(nG, "goal")} and ${plural(nB, "block")}`;
+            if (dG || dB) msg += ` · deleted ${[dG ? plural(dG, "goal") : "", dB ? plural(dB, "block") : ""].filter(Boolean).join(" and ")}`;
+            showToast(msg, () => {
+              revert();
+              api("/api/reset", { action: "undo" });
+            });
+            renderToast(); // async: no renderAll follows this callback
           });
-          renderToast(); // async: no renderAll follows this callback
-        });
       }
     }
     else if (act === "nav") return go({ screen: btn.dataset.v === "day" ? null : btn.dataset.v, state: null, modal: null });

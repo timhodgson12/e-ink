@@ -139,7 +139,7 @@ html.desk .goals .goal.done .box::after { left: 6px; top: 2px; width: 7px; heigh
 }
 .btn-today:active { background: var(--accent); color: var(--accent-ink); }
 
-/* reset: roll every open goal and past block onto today (confirm screen first) */
+/* reset dialog: pick what today inherits — per-row move / delete */
 .btn-reset {
   min-width: 96px;
   height: 56px;
@@ -153,14 +153,59 @@ html.desk .goals .goal.done .box::after { left: 6px; top: 2px; width: 7px; heigh
   font-weight: 700;
 }
 .btn-reset:active { border-color: var(--accent); color: var(--accent); }
-.modal.reset { width: 640px; }
-.rs-sum { padding: 10px 2px 4px; font-size: 19px; color: var(--ink); line-height: 1.35; }
-.rs-row.dim { color: var(--ink-dim); }
-.rs-list { margin: 10px 0 4px; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
-.rs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 14px; border-bottom: 1px solid var(--line-soft); font-size: 18px; }
+.modal.reset { width: 880px; max-height: 548px; }
+.rs-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 20px 4px; }
+.rs-sum { flex: none; padding: 8px 2px 2px; font-size: 19px; color: var(--ink); line-height: 1.35; }
+.rs-sum small { display: block; font-size: 14.5px; color: var(--ink-dim); margin-top: 2px; }
+.rs-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 2px 8px; }
+.rs-count { font-size: 13px; font-weight: 700; letter-spacing: .14em; color: var(--ink-dim); margin-right: auto; }
+.rs-bar .chip { min-width: 0; height: 44px; padding: 0 18px; }
+.rs-list {
+  flex: 1; min-height: 0;
+  overflow-y: auto; scrollbar-width: none;
+  border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bg);
+  touch-action: pan-y; overscroll-behavior: contain;
+}
+.rs-list::-webkit-scrollbar { display: none; }
+.rs-day {
+  position: sticky; top: 0; z-index: 1;
+  padding: 7px 14px 5px; font-size: 12px; font-weight: 700; letter-spacing: .1em;
+  color: var(--ink-faint); text-transform: uppercase;
+  background: var(--bg-sunken); border-bottom: 1px solid var(--line-soft);
+}
+.rs-row { display: flex; align-items: stretch; gap: 6px; padding: 0 8px 0 2px; min-height: 52px; border-bottom: 1px solid var(--line-soft); }
 .rs-row:last-child { border-bottom: 0; }
-.rs-from { flex: none; font-size: 12px; color: var(--ink-dim); letter-spacing: .08em; text-transform: uppercase; }
+.rs-row .rs-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
+  padding: 4px 0 4px 10px; text-align: left; background: none;
+}
+.rs-box {
+  flex: none; width: 30px; height: 30px; border: 2px solid var(--ink-mid); border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+}
+.rs-main[aria-pressed="true"] .rs-box { background: var(--accent); border-color: var(--accent); }
+.rs-main[aria-pressed="true"] .rs-box::after {
+  content: ""; width: 9px; height: 15px; margin-top: -3px;
+  border: solid var(--accent-ink); border-width: 0 2.5px 2.5px 0; transform: rotate(42deg);
+}
+.rs-text { flex: 1; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-meta { flex: none; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-dim); }
+.rs-meta.time { font-variant-numeric: tabular-nums; letter-spacing: .04em; font-size: 14px; text-transform: none; }
+.rs-meta.dropped { color: var(--overdue); }
+.rs-x {
+  flex: none; align-self: center; width: 48px; height: 48px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 19px; color: var(--ink-faint); background: none;
+}
+.rs-x:active { background: var(--bg-sunken); color: var(--overdue); }
+/* deleted: dimmed and struck, the box keeps its space (no finger-target shift) */
+.rs-row.del .rs-box { visibility: hidden; }
+.rs-row.del .rs-text { color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.rs-row.del .rs-meta { opacity: .5; }
+.rs-row.del .rs-x { color: var(--ink-mid); }
 .rs-foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 14px 20px 18px; }
+.rs-sumline { margin-right: auto; font-size: 15px; color: var(--ink-mid); }
+.rs-sumline b { color: var(--ink); }
 
 /* segmented nav — slim, lives in the header on every screen */
 .seg { display: flex; gap: 8px; }
